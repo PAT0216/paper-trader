@@ -6,7 +6,6 @@
     "MACD_hist",
     "BB_Width",
     "Dist_SMA50",
-    "Dist_SMA200",
     "Return_1d",
     "Return_5d",
     "OBV_Momentum",
@@ -33,22 +32,22 @@
     "BB_PctB",
     "Vol_Ratio"
   ],
-  "training_date": "2026-11-23T00:35:58.584965",
-  "training_samples": 1701132,
+  "training_date": "2026-11-30T01:48:01.616907",
+  "training_samples": 1702824,
   "xgboost_version": "2.0.3",
   "prediction_stats": {
-    "mean": 0.0006963395862840116,
-    "std": 0.0023887106217443943,
-    "min": -0.1134166568517685,
-    "max": 0.28540894389152527,
+    "mean": 0.0007089416030794382,
+    "std": 0.002413510112091899,
+    "min": -0.11231200397014618,
+    "max": 0.2467724233865738,
     "expected_range": [
       -0.1,
       0.1
     ]
   },
   "cv_metrics": {
-    "avg_rmse": 0.020230537163067976,
-    "avg_dir_accuracy": 0.5196810124082083,
-    "avg_spearman": 0.02015112591197444
+    "avg_rmse": 0.020243180659558047,
+    "avg_dir_accuracy": 0.5201378416089978,
+    "avg_spearman": 0.020139596618968164
   }
 }
