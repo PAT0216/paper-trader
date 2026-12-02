@@ -1,23 +1,22 @@
 {
-  "timestamp": "2026-12-01T10:47:24.257630Z",
-  "price_date": "2026-11-30",
+  "timestamp": "2026-12-02T17:24:32.910670Z",
+  "price_date": "2026-12-02",
   "initial_capital": 10000,
   "portfolios": {
     "momentum": {
-      "value": 13498.69,
-      "return_pct": 34.99,
-      "cash": 2000.97,
+      "value": 13879.04,
+      "return_pct": 38.79,
+      "cash": 2305.92,
       "holdings": {
         "AVGO": 4,
         "LRCX": 6,
-        "NEM": 10,
         "WBD": 41,
         "MU": 4,
+        "NEM": 10,
         "STX": 3,
-        "WDC": 6,
-        "NVDA": 2
+        "WDC": 6
       },
-      "positions": 8
+      "positions": 7
     },
     "ml": {
       "value": 11322.65,
@@ -39,10 +38,10 @@
   "benchmark": {
     "ticker": "SPY",
     "start_price": 661.32,
-    "end_price": 732.92,
-    "return_pct": 10.83,
-    "value": 11082.76,
+    "end_price": 739.13,
+    "return_pct": 11.77,
+    "value": 11176.66,
     "start_date": "2025-10-01",
-    "end_date": "2026-11-30"
+    "end_date": "2026-12-02"
   }
 }

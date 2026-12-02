@@ -347,3 +347,4 @@ date,ticker,action,price,shares,amount,cash_balance,total_value,strategy,momentu
 2026-11-27,PORTFOLIO,VALUE,1.0,0,0.0,0.0,12914.54,momentum,
 2026-11-30,PORTFOLIO,VALUE,1.0,0,0.0,0.0,13498.69,momentum,
 2026-12-01,NVDA,SELL,152.47,2,304.95,304.95,7222.16,momentum,
+2026-12-02,PORTFOLIO,VALUE,1.0,0,0.0,0.0,13879.04,momentum,
