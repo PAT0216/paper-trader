@@ -1,11 +1,11 @@
 {
-  "timestamp": "2026-12-02T17:24:32.910670Z",
-  "price_date": "2026-12-02",
+  "timestamp": "2026-12-03T21:29:56.428508Z",
+  "price_date": "2026-12-03",
   "initial_capital": 10000,
   "portfolios": {
     "momentum": {
-      "value": 13879.04,
-      "return_pct": 38.79,
+      "value": 13946.54,
+      "return_pct": 39.47,
       "cash": 2305.92,
       "holdings": {
         "AVGO": 4,
@@ -38,10 +38,10 @@
   "benchmark": {
     "ticker": "SPY",
     "start_price": 661.32,
-    "end_price": 739.13,
-    "return_pct": 11.77,
-    "value": 11176.66,
+    "end_price": 739.27,
+    "return_pct": 11.79,
+    "value": 11178.78,
     "start_date": "2025-10-01",
-    "end_date": "2026-12-02"
+    "end_date": "2026-12-03"
   }
 }

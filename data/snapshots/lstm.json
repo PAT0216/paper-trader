@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-12-02T17:24:31.252931Z",
-  "price_date": "2026-12-02",
+  "timestamp": "2026-12-03T21:29:55.215379Z",
+  "price_date": "2026-12-03",
   "initial_capital": 10000,
   "strategy": "lstm",
   "value": 11381.99,
