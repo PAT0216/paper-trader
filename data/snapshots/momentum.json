@@ -1,10 +1,10 @@
 {
-  "timestamp": "2026-12-03T21:29:56.428329Z",
+  "timestamp": "2026-12-04T11:00:52.431361Z",
   "price_date": "2026-12-03",
   "initial_capital": 10000,
   "strategy": "momentum",
-  "value": 13946.54,
-  "return_pct": 39.47,
+  "value": 14093.38,
+  "return_pct": 40.93,
   "cash": 2305.92,
   "holdings": {
     "AVGO": 4,
