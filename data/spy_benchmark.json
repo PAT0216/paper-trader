@@ -1,10 +1,10 @@
 {
   "ticker": "SPY",
   "start_date": "2025-10-01",
-  "end_date": "2026-12-10",
+  "end_date": "2026-12-11",
   "initial_value": 10000,
-  "final_value": 10637.89,
-  "total_return": 6.38,
+  "final_value": 10664.96,
+  "total_return": 6.65,
   "portfolio_history": [
     [
       "2025-10-01",
@@ -1209,6 +1209,10 @@
     [
       "2026-12-10",
       10637.89
+    ],
+    [
+      "2026-12-11",
+      10664.96
     ]
   ]
 }

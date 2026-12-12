@@ -1,18 +1,18 @@
 {
-  "timestamp": "2026-12-11T11:31:29.635301Z",
-  "price_date": "2026-12-10",
+  "timestamp": "2026-12-12T11:49:36.333717Z",
+  "price_date": "2026-12-11",
   "initial_capital": 10000,
   "strategy": "momentum",
-  "value": 13141.26,
-  "return_pct": 31.41,
+  "value": 13531.53,
+  "return_pct": 35.32,
   "cash": 2305.92,
   "holdings": {
-    "AVGO": 4,
     "LRCX": 6,
     "NEM": 10,
     "WBD": 41,
     "MU": 4,
     "STX": 3,
+    "AVGO": 4,
     "WDC": 6
   },
   "positions": 7
