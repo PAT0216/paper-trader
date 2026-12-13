@@ -67,6 +67,9 @@ jobs:
           python scripts/utils/compute_portfolio_snapshot.py --strategy lstm
           python scripts/utils/compute_portfolio_snapshot.py --strategy momentum
 
+      - name: Update README Live Performance Table
+        run: python scripts/utils/update_readme_metrics.py
+
       - name: Update Deploy Trigger
         run: |
           # Streamlit Cloud only redeploys on Python file changes.
@@ -85,7 +88,7 @@ jobs:
           git config user.name "PAT0216"
           git config user.email "69978508+PAT0216@users.noreply.github.com"
 
-          git add data/portfolio_snapshot.json data/spy_benchmark.json data/ledgers/ledger_*.csv data/snapshots/*.json dashboard/_data_version.py
+          git add data/portfolio_snapshot.json data/spy_benchmark.json data/ledgers/ledger_*.csv data/snapshots/*.json dashboard/_data_version.py README.md
 
           git diff --cached --quiet && { echo "No changes to commit"; exit 0; }
 
