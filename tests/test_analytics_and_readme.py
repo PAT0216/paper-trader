@@ -108,8 +108,15 @@ def test_fifo_trade_analytics_open_and_closed_lots():
 def test_readme_updater_is_idempotent_and_contains_cagr(tmp_path):
     block = build_live_metrics_markdown(REPO_ROOT)
     assert "Annualized Return (CAGR)" in block
-    assert "CAPM Alpha (Ann., HAC t)" in block
+    assert "Beta (vs SPY)" in block
     assert "Sharpe Ratio" in block
+    assert "live_performance_chart.svg" in block
+
+    svg_path = os.path.join(REPO_ROOT, "docs/assets/live_performance_chart.svg")
+    assert os.path.exists(svg_path)
+    with open(svg_path, "r") as f:
+        svg_text = f.read()
+    assert svg_text.startswith("<svg") and "<polyline" in svg_text
 
     # Verify real README has markers and is already synced
     readme_path = os.path.join(REPO_ROOT, "README.md")

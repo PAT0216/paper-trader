@@ -12,7 +12,6 @@ import sys
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 import streamlit as st
 
 try:
@@ -27,12 +26,10 @@ if REPO_ROOT not in sys.path:
 from src.analytics.performance import (
     RF_ANNUAL_DEFAULT,
     align_nav_frame,
-    compute_drawdown_series,
     compute_equal_weight_blend_series,
     compute_fifo_trade_analytics,
     compute_monthly_returns,
     compute_strategy_metrics,
-    compute_two_factor_attribution,
     extract_value_series,
 )
 from src.trading.ledger_utils import compute_cash_and_holdings_from_df
@@ -656,7 +653,6 @@ with st.sidebar:
             <div class="spec-row"><span class="spec-k">Initial NAV</span><span class="spec-v">$10,000 / book</span></div>
             <div class="spec-row"><span class="spec-k">Slippage</span><span class="spec-v">5 bps / side</span></div>
             <div class="spec-row"><span class="spec-k">Risk-Free Rate</span><span class="spec-v">{RF_ANNUAL_DEFAULT * 100:.1f}% (T-Bill)</span></div>
-            <div class="spec-row"><span class="spec-k">HAC Lags</span><span class="spec-v">Newey-West (5)</span></div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -804,24 +800,18 @@ for idx, key in enumerate(card_keys):
         )
 
 
-# ============ PRIMARY VISUAL: EQUITY CURVE + UNDERWATER DRAWDOWN ============
+# ============ PRIMARY VISUAL: CUMULATIVE PERFORMANCE ============
 st.markdown(
     f"""
     <div class="sec-bar">
-        <p class="sec-title">Cumulative Performance &amp; Underwater Drawdown</p>
+        <p class="sec-title">Cumulative Performance</p>
         <p class="sec-note">Indexed to window start ({win_start}) · Synchronized daily NAV</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-fig = make_subplots(
-    rows=2,
-    cols=1,
-    shared_xaxes=True,
-    vertical_spacing=0.06,
-    row_heights=[0.70, 0.30],
-)
+fig = go.Figure()
 
 plot_keys = list(active_pids)
 if show_blend and not blend_series_win.empty:
@@ -846,27 +836,9 @@ for key in plot_keys:
             x=series.index,
             y=y_vals,
             name=meta["label"],
-            line=dict(color=meta["color"], width=2.0, dash=dash_style),
+            line=dict(color=meta["color"], width=2.1, dash=dash_style),
             hovertemplate=hover_fmt,
-            legendgroup=key,
-        ),
-        row=1,
-        col=1,
-    )
-
-    dd = compute_drawdown_series(series)
-    fig.add_trace(
-        go.Scatter(
-            x=dd.index,
-            y=dd,
-            name=meta["label"],
-            line=dict(color=meta["color"], width=1.4, dash=dash_style),
-            hovertemplate=f"{meta['label']} DD: %{{y:.1f}}%<extra></extra>",
-            legendgroup=key,
-            showlegend=False,
-        ),
-        row=2,
-        col=1,
+        )
     )
 
 if spy_win is not None:
@@ -884,33 +856,13 @@ if spy_win is not None:
             x=spy_win.index,
             y=y_spy,
             name="SPY Benchmark",
-            line=dict(color=meta["color"], width=1.5, dash="dot"),
+            line=dict(color=meta["color"], width=1.6, dash="dot"),
             hovertemplate=hover_spy,
-            legendgroup="SPY",
-        ),
-        row=1,
-        col=1,
+        )
     )
 
-    dd_spy = compute_drawdown_series(spy_win)
-    fig.add_trace(
-        go.Scatter(
-            x=dd_spy.index,
-            y=dd_spy,
-            name="SPY Benchmark",
-            line=dict(color=meta["color"], width=1.2, dash="dot"),
-            hovertemplate="SPY DD: %{y:.1f}%<extra></extra>",
-            legendgroup="SPY",
-            showlegend=False,
-        ),
-        row=2,
-        col=1,
-    )
-
-# Baseline rule on top panel
 ref_val = 0.0 if is_pct_mode else 10000.0
-fig.add_hline(y=ref_val, line_width=1, line_dash="solid", line_color="rgba(148,163,184,0.18)", row=1, col=1)
-fig.add_hline(y=0.0, line_width=1, line_dash="solid", line_color="rgba(148,163,184,0.18)", row=2, col=1)
+fig.add_hline(y=ref_val, line_width=1, line_dash="solid", line_color="rgba(148,163,184,0.18)")
 
 fig.update_layout(
     template="plotly_dark",
@@ -926,20 +878,18 @@ fig.update_layout(
         bgcolor="rgba(0,0,0,0)",
         font=dict(family="Inter, sans-serif", size=11, color="#cbd5e1"),
     ),
-    margin=dict(l=12, r=16, t=34, b=10),
+    margin=dict(l=12, r=16, t=34, b=14),
     hovermode="x unified",
     hoverlabel=dict(
         bgcolor="#0b0e14",
         bordercolor="#2d384d",
         font=dict(family="JetBrains Mono, monospace", size=11, color="#f1f5f9"),
     ),
-    height=445,
+    height=410,
 )
 
 fig.update_xaxes(showgrid=True, gridcolor="rgba(148,163,184,0.06)", showline=False, zeroline=False)
 fig.update_yaxes(
-    row=1,
-    col=1,
     showgrid=True,
     gridcolor="rgba(148,163,184,0.07)",
     zeroline=False,
@@ -949,26 +899,14 @@ fig.update_yaxes(
     title_text="Return" if is_pct_mode else "NAV",
     title_font=dict(size=10, color="#64748b"),
 )
-fig.update_yaxes(
-    row=2,
-    col=1,
-    showgrid=True,
-    gridcolor="rgba(148,163,184,0.07)",
-    zeroline=False,
-    ticksuffix="%",
-    tickformat=".0f",
-    title_text="Drawdown",
-    title_font=dict(size=10, color="#64748b"),
-)
 
 st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
 
 # ============ DEEP-DIVE ANALYTICAL TABS ============
-tab_tearsheet, tab_stats, tab_holdings, tab_trades = st.tabs(
+tab_tearsheet, tab_holdings, tab_trades = st.tabs(
     [
         "Tearsheet & Risk",
-        "Statistical Attribution",
         "Holdings & Exposure",
         "Execution & Trade Audit",
     ]
@@ -1026,9 +964,6 @@ with tab_tearsheet:
                 "Max DD": _fmt_num(m["max_drawdown_pct"], 1, "%"),
                 "Calmar": _fmt_num(m["calmar"], 2),
                 "Beta": _fmt_num(m["capm_beta"], 2) if k != "SPY" else "1.00",
-                "Alpha (Ann.)": _fmt_signed(m["capm_alpha_ann_pct"]) if k != "SPY" else "--",
-                "Alpha t-stat": _fmt_num(m["capm_alpha_tstat"], 2) if k != "SPY" else "--",
-                "Info Ratio": _fmt_num(m["info_ratio"], 2) if k != "SPY" else "--",
                 "Invested": f"{inv_pct:.0f}%" if inv_pct is not None else "--",
                 "Positions": f"{n_pos}" if n_pos is not None else "--",
                 "Ann. Turn": turn_str,
@@ -1106,131 +1041,7 @@ with tab_tearsheet:
         st.plotly_chart(hm, use_container_width=True, config={"displayModeBar": False})
 
 
-# -------- TAB 2: STATISTICAL ATTRIBUTION --------
-with tab_stats:
-    st.markdown(
-        f"""
-        <div class="quant-note">
-            <strong>Statistical Significance Assessment ({win_start} &ndash; {win_end}, N = {n_ret_days} days):</strong>
-            Point-estimate alpha is positive for Momentum and XGBoost ML, but standard errors on a {win_years:.2f}-year
-            concentrated equity track record remain wide (+/- 10% to 18%/yr). All Newey-West HAC alpha <em>t</em>-statistics
-            are below 2.0, meaning outperformance over SPY is <strong>not yet statistically significant</strong>.
-            Minimum Track Record Length (MinTRL, Bailey &amp; Lopez de Prado) indicates 11&ndash;17 years of live returns
-            would be required at current volatility to confirm excess Sharpe at 95% confidence.
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    st.markdown(
-        """
-        <div class="sec-bar" style="margin-top: 6px;">
-            <p class="sec-title">CAPM Alpha / Beta &amp; Track Record Sufficiency</p>
-            <p class="sec-note">CAPM OLS · Newey-West HAC (5 lags)</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    capm_rows = []
-    for k in [p for p in ALL_STRATEGIES if p in metrics_map] + (["blend"] if "blend" in metrics_map else []):
-        m = metrics_map[k]
-        if m.get("capm_beta") is None:
-            continue
-        t_val = m["capm_alpha_tstat"]
-        sig_label = "Significant (p < 0.05)" if (m["capm_alpha_pval"] is not None and m["capm_alpha_pval"] < 0.05) else "Not Significant"
-        mintrl_str = f"{m['mintrl_years_vs_spy']:.1f} yrs" if m["mintrl_years_vs_spy"] is not None else "> 100 yrs"
-        capm_rows.append(
-            {
-                "Strategy": STRATEGY_META[k]["label"],
-                "CAPM Beta (SE)": f"{m['capm_beta']:.2f} (+/-{m['capm_beta_se']:.2f})",
-                "R^2 (Market)": f"{m['capm_r2']:.3f}",
-                "CAPM Alpha (Ann.)": f"{_fmt_signed(m['capm_alpha_ann_pct'])} (+/-{m['capm_alpha_se_ann_pct']:.1f}%)",
-                "HAC t-stat": f"{t_val:.2f}",
-                "p-value": f"{m['capm_alpha_pval']:.3f}",
-                "PSR vs SPY": f"{m['psr_vs_spy']:.1f}%",
-                "MinTRL (95%)": mintrl_str,
-                "Verdict": sig_label,
-            }
-        )
-    st.dataframe(pd.DataFrame(capm_rows), use_container_width=True, hide_index=True)
-
-    col_2f, col_corr = st.columns([1.15, 1.0], gap="medium")
-
-    with col_2f:
-        st.markdown(
-            """
-            <div class="sec-bar">
-                <p class="sec-title">2-Factor Test (SPY + Momentum)</p>
-                <p class="sec-note">Orthogonality check</p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        tf_rows = []
-        for target in ["ml", "lstm"]:
-            res_2f = compute_two_factor_attribution(nav_window, target, spy_col="SPY", mom_col="momentum")
-            if res_2f:
-                tf_rows.append(
-                    {
-                        "Strategy": STRATEGY_META[target]["label"],
-                        "Beta (SPY)": f"{res_2f['beta_spy']:+.2f} (t={res_2f['beta_spy_tstat']:.1f})",
-                        "Beta (Momentum)": f"{res_2f['beta_mom']:+.2f} (t={res_2f['beta_mom_tstat']:.2f})",
-                        "Residual Alpha": f"{res_2f['alpha_ann_pct']:+.2f}% (t={res_2f['alpha_tstat']:.2f})",
-                        "2F R^2": f"{res_2f['r2']:.3f}",
-                    }
-                )
-        if tf_rows:
-            st.dataframe(pd.DataFrame(tf_rows), use_container_width=True, hide_index=True)
-            st.caption(
-                "Negative Momentum betas show ML and LSTM behave with a contrarian/mean-reverting tilt relative to "
-                "the 12-1M Momentum book, providing diversification in an equal-weight blend."
-            )
-
-    with col_corr:
-        st.markdown(
-            """
-            <div class="sec-bar">
-                <p class="sec-title">Daily Return Correlation</p>
-                <p class="sec-note">Selected window</p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        corr_cols = [c for c in ["momentum", "ml", "lstm", "SPY"] if c in nav_window.columns]
-        if len(corr_cols) >= 2:
-            cmat = nav_window[corr_cols].pct_change().dropna().corr()
-            labels = [STRATEGY_META[c]["label"].replace(" Benchmark", "") for c in corr_cols]
-            cfig = go.Figure(
-                data=go.Heatmap(
-                    z=cmat.values,
-                    x=labels,
-                    y=labels,
-                    text=[[f"{v:.2f}" for v in row] for row in cmat.values],
-                    texttemplate="%{text}",
-                    textfont=dict(family="JetBrains Mono, monospace", size=11, color="#f1f5f9"),
-                    colorscale=[[0.0, "#1e293b"], [0.5, "#1d4ed8"], [1.0, "#0ea5e9"]],
-                    zmin=-0.2,
-                    zmax=1.0,
-                    showscale=False,
-                    xgap=3,
-                    ygap=3,
-                    hovertemplate="%{y} vs %{x}: %{z:.3f}<extra></extra>",
-                )
-            )
-            cfig.update_layout(
-                template="plotly_dark",
-                paper_bgcolor="#111622",
-                plot_bgcolor="#111622",
-                margin=dict(l=8, r=8, t=12, b=8),
-                height=230,
-                xaxis=dict(tickfont=dict(family="Inter, sans-serif", size=10, color="#94a3b8")),
-                yaxis=dict(autorange="reversed", tickfont=dict(family="Inter, sans-serif", size=10, color="#cbd5e1")),
-            )
-            st.plotly_chart(cfig, use_container_width=True, config={"displayModeBar": False})
-
-
-# -------- TAB 3: HOLDINGS & EXPOSURE --------
+# -------- TAB 2: HOLDINGS & EXPOSURE --------
 with tab_holdings:
     st.markdown(
         """

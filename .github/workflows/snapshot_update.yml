@@ -34,14 +34,24 @@ jobs:
           restore-keys: |
             market-data-v3-
 
-      - name: Verify Market Data
+      - name: Verify Market Data (with S3 Fallback)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-west-2
         run: |
-          if [ ! -f data/market.db ]; then
-            echo "ERROR: No market.db cache found"
-            exit 1
+          DB_SIZE=0
+          if [ -f data/market.db ]; then
+            DB_SIZE=$(stat -c%s data/market.db 2>/dev/null || stat -f%z data/market.db)
           fi
-          DB_SIZE=$(stat -c%s data/market.db 2>/dev/null || stat -f%z data/market.db)
-          echo "market.db size: $DB_SIZE bytes"
+          echo "Cached market.db size: $DB_SIZE bytes"
+          if [ "$DB_SIZE" -lt 100000000 ]; then
+            echo "Cache missing or too small; downloading market.db from S3 fallback..."
+            mkdir -p data
+            aws s3 cp s3://paper-trader-data-pat0216/market.db data/market.db
+            DB_SIZE=$(stat -c%s data/market.db 2>/dev/null || stat -f%z data/market.db)
+            echo "S3 market.db size: $DB_SIZE bytes"
+          fi
           if [ "$DB_SIZE" -lt 100000000 ]; then
             echo "ERROR: market.db too small ($DB_SIZE bytes)"
             exit 1
@@ -67,7 +77,7 @@ jobs:
           python scripts/utils/compute_portfolio_snapshot.py --strategy lstm
           python scripts/utils/compute_portfolio_snapshot.py --strategy momentum
 
-      - name: Update README Live Performance Table
+      - name: Update README Live Performance Table & SVG Chart
         run: python scripts/utils/update_readme_metrics.py
 
       - name: Update Deploy Trigger
@@ -88,7 +98,7 @@ jobs:
           git config user.name "PAT0216"
           git config user.email "69978508+PAT0216@users.noreply.github.com"
 
-          git add data/portfolio_snapshot.json data/spy_benchmark.json data/ledgers/ledger_*.csv data/snapshots/*.json dashboard/_data_version.py README.md
+          git add data/portfolio_snapshot.json data/spy_benchmark.json data/ledgers/ledger_*.csv data/snapshots/*.json dashboard/_data_version.py README.md docs/assets/live_performance_chart.svg
 
           git diff --cached --quiet && { echo "No changes to commit"; exit 0; }
 

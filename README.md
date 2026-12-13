@@ -7,16 +7,19 @@
 
 **Three quantitative models. Same S&P 500 universe. Same $10,000 starting capital. Which one actually beats SPY?**
 
-Paper Trader runs a classical **12-1 Month Momentum** factor portfolio, a **multi-horizon XGBoost ensemble**, and a **60-day sequence LSTM** head-to-head on live S&P 500 data. Every fill, cash balance, and daily mark-to-market NAV is committed to Git-tracked execution ledgers with modeled transaction costs (`5 bps` per side), portfolio drawdown controls, and automated statistical attribution.
+Paper Trader runs a classical **12-1 Month Momentum** factor portfolio, a **multi-horizon XGBoost ensemble**, and a **60-day sequence LSTM** head-to-head on live S&P 500 data. Every fill, cash balance, and daily mark-to-market NAV is committed to Git-tracked execution ledgers with modeled transaction costs (`5 bps` per side) and portfolio drawdown controls.
 
 **[Open Live Strategy Monitor (Streamlit)](https://paper-trader-ai.streamlit.app/)**
 
-[![Systematic Strategy Monitor Overview](docs/assets/dashboard_overview.png)](https://paper-trader-ai.streamlit.app/)
+[![Systematic Strategy Monitor Interface](docs/assets/dashboard_overview.png)](https://paper-trader-ai.streamlit.app/)
+> *Interactive dashboard preview — click above for live holdings, timeframe slicing, monthly returns, and execution logs.*
 
 ---
 
 <!-- LIVE_METRICS_START -->
 ### Live Performance (Oct 01, 2025 - Dec 11, 2026 | 301 trading days, 1.19 yrs)
+
+![Live Cumulative Performance Chart](docs/assets/live_performance_chart.svg)
 
 | Metric | Momentum (12-1M) | XGBoost ML | LSTM Net | Eq-Wt Blend | SPY Benchmark |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -26,22 +29,11 @@ Paper Trader runs a classical **12-1 Month Momentum** factor portfolio, a **mult
 | **Annualized Volatility** | 26.0% | 29.0% | 13.8% | 17.5% | 15.1% |
 | **Sharpe Ratio (rf = 4.0%)** | 0.58 | 0.57 | 0.22 | 0.66 | 0.17 |
 | **Max Drawdown** | -23.8% | -19.8% | -10.8% | -12.0% | -11.5% |
-| **CAPM Beta (vs SPY)** | 1.16 | 1.36 | 0.41 | 0.98 | 1.00 |
-| **CAPM Alpha (Ann., HAC t)** | +12.24% (t=0.70) | +13.12% (t=0.75) | +2.04% (t=0.19) | +9.14% (t=0.97) | -- |
+| **Beta (vs SPY)** | 1.16 | 1.36 | 0.41 | 0.98 | 1.00 |
 | **Annualized Turnover** | 1.34x | 12.22x | 4.11x | -- | 0.00x |
 
-> *Auto-updated daily by `.github/workflows/snapshot_update.yml` directly from Git-tracked ledgers (`$10,000` initial NAV per book, `5 bps` modeled slippage per side, `rf = 4.0%`, Newey-West HAC 5-lag standard errors).*
+> *Chart and table are regenerated automatically every weekday by `.github/workflows/snapshot_update.yml` from Git-tracked ledgers (`$10,000` initial NAV per book, `5 bps` modeled slippage per side, `rf = 4.0%`).*
 <!-- LIVE_METRICS_END -->
-
-### Statistical Reality Check
-
-Headline returns over a 1-year window are easy to misread. The dashboard includes a dedicated **Statistical Attribution** tab that applies institutional significance diagnostics directly to the live ledgers:
-
-- **Alpha is not yet statistically significant:** While Momentum and XGBoost show positive annualized point-estimate alpha, Newey-West HAC `t`-statistics remain below `1.0` (`p > 0.33`). At ~26–29% portfolio volatility, Bailey & Lopez de Prado's Minimum Track Record Length (`MinTRL`) requires roughly **11–17 years** to confirm excess Sharpe over SPY at 95% confidence.
-- **ML and LSTM are not secretly copying Momentum:** Two-factor regressions (`SPY + Momentum`) show **negative** Momentum factor loadings for both XGBoost (`beta_mom = -0.14`) and LSTM (`beta_mom = -0.24`, `t = -7.36`). Combining all three into an equal-weight composite cuts volatility from `26–29%` down to `17.5%` and raises Sharpe to `0.66` (`beta = 0.98`).
-- **Turnover matters:** Momentum turns over `~1.4x/yr`, whereas daily XGBoost rebalancing runs at `~12x/yr` — creating material real-world spread/tax drag beyond the modeled `5 bps` per-side slippage.
-
-[![Statistical Attribution & Factor Diagnostics](docs/assets/dashboard_attribution.png)](https://paper-trader-ai.streamlit.app/)
 
 ---
 
@@ -76,7 +68,7 @@ All active ledgers and models run on the audited V2 pipeline (original V1 ledger
 | **Execution Engine** | AWS Lambda (`Python 3.12` container on ECR, 2048 MB) | Daily/monthly inference, risk checks, and Git ledger commits |
 | **Market Cache** | SQLite (`market.db`, 500+ tickers) synced via Amazon S3 | Shared historical OHLCV store for Lambda & CI |
 | **Automation & CI** | GitHub Actions | Daily cache refresh, snapshot & README sync, monthly retrain, ECR deploy, pytest CI |
-| **Analytics UI** | Streamlit Cloud (`dashboard/app.py`) | Tearsheet, underwater drawdowns, CAPM/2-factor attribution, FIFO execution audit |
+| **Analytics UI** | Streamlit Cloud (`dashboard/app.py`) | Tearsheet, monthly return matrix, holdings & exposure, FIFO execution audit |
 
 ![System Architecture](docs/system_architecture_v2.png)
 
