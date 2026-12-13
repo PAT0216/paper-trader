@@ -1,0 +1,13 @@
+{
+  "timestamp": "2026-12-12T11:49:34.892197Z",
+  "price_date": "2026-12-11",
+  "initial_capital": 10000,
+  "strategy": "lstm",
+  "value": 11381.99,
+  "return_pct": 13.82,
+  "cash": 11328.15,
+  "holdings": {
+    "CAG": 4
+  },
+  "positions": 1
+}

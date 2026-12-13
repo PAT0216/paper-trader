@@ -33,22 +33,35 @@
     "BB_PctB",
     "Vol_Ratio"
   ],
-  "training_date": "2026-12-07T01:40:31.556901",
-  "training_samples": 1700680,
-  "xgboost_version": "2.0.3",
+  "training_date": "2026-12-13T11:51:41.725285",
+  "training_samples": 1702780,
+  "xgboost_version": "3.1.2",
+  "ensemble_horizons": [
+    1,
+    5,
+    20
+  ],
+  "val_metrics": {
+    "1": {
+      "dir_accuracy": 0.5156760096519133,
+      "spearman": 0.015556226454862317,
+      "purge_days": 1
+    },
+    "5": {
+      "dir_accuracy": 0.5285374736331744,
+      "spearman": 0.027828666103522855,
+      "purge_days": 5
+    },
+    "20": {
+      "dir_accuracy": 0.5391664732416266,
+      "spearman": 0.029707294051714784,
+      "purge_days": 20
+    }
+  },
   "prediction_stats": {
-    "mean": 0.0007099934155121446,
-    "std": 0.00239011412486434,
-    "min": -0.11105138063430786,
-    "max": 0.18233373761177063,
     "expected_range": [
       -0.1,
       0.1
     ]
-  },
-  "cv_metrics": {
-    "avg_rmse": 0.020255142361298783,
-    "avg_dir_accuracy": 0.519605145248125,
-    "avg_spearman": 0.020432346627382775
   }
 }

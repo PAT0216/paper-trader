@@ -1,0 +1,11 @@
+{
+  "timestamp": "2026-12-12T11:49:33.406835Z",
+  "price_date": "2026-12-11",
+  "initial_capital": 10000,
+  "strategy": "ml",
+  "value": 11322.65,
+  "return_pct": 13.23,
+  "cash": 11322.65,
+  "holdings": {},
+  "positions": 0
+}
