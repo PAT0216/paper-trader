@@ -1,7 +1,7 @@
 # Lambda-compatible Dockerfile
-# Uses AWS Lambda base image with Python 3.10
+# Uses AWS Lambda Python 3.12 (Amazon Linux 2023) for modern manylinux wheel compatibility
 
-FROM public.ecr.aws/lambda/python:3.10
+FROM public.ecr.aws/lambda/python:3.12
 
 # Copy requirements first (for Docker layer caching)
 COPY requirements-lambda.txt ${LAMBDA_TASK_ROOT}/
@@ -27,5 +27,12 @@ COPY data/sp500_current.csv ${LAMBDA_TASK_ROOT}/data/
 RUN mkdir -p ${LAMBDA_TASK_ROOT}/data/ledgers \
     ${LAMBDA_TASK_ROOT}/data/snapshots \
     ${LAMBDA_TASK_ROOT}/logs
+
+# Build-time smoke test: verify all strategies and baked-in model artifacts load cleanly in Lambda image
+RUN python -c "import os; os.chdir('${LAMBDA_TASK_ROOT}'); from src.strategies import get_strategy; \
+m = get_strategy('momentum'); ml = get_strategy('ml'); ls = get_strategy('lstm'); \
+assert ml.predictor is not None and ml.predictor.models, 'ML predictor failed to load'; \
+assert ls.predictor is not None and ls.predictor.model is not None, 'LSTM predictor failed to load'; \
+print('LAMBDA CONTAINER SMOKE TEST PASSED:', m.get_name(), ml.get_name(), ls.predictor.model_type)"
 
 CMD ["lambda_handler.handler"]
