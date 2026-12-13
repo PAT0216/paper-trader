@@ -106,18 +106,37 @@ st.markdown(
     }
 
     .block-container {
-        padding-top: 1.15rem !important;
+        padding-top: 2.2rem !important;
         padding-bottom: 2.25rem !important;
         max-width: 1460px !important;
     }
 
     header[data-testid="stHeader"] {
         background: transparent !important;
-        height: 0.5rem !important;
     }
-    [data-testid="stToolbar"], [data-testid="stAppDeployButton"] {
+    [data-testid="stAppDeployButton"], [data-testid="stMainMenu"] {
         visibility: hidden !important;
         display: none !important;
+    }
+    [data-testid="stExpandSidebarButton"],
+    [data-testid="collapsedControl"],
+    [data-testid="stSidebarCollapseButton"] {
+        visibility: visible !important;
+        opacity: 1 !important;
+        color: #cbd5e1 !important;
+    }
+    [data-testid="stExpandSidebarButton"] button,
+    [data-testid="collapsedControl"] button {
+        background-color: #111622 !important;
+        border: 1px solid #2d384d !important;
+        border-radius: 6px !important;
+        color: #f1f5f9 !important;
+    }
+    [data-testid="stExpandSidebarButton"] button:hover,
+    [data-testid="collapsedControl"] button:hover {
+        background-color: #1e2636 !important;
+        border-color: #38bdf8 !important;
+        color: #ffffff !important;
     }
     footer { visibility: hidden !important; }
     #MainMenu { visibility: hidden !important; }
@@ -745,10 +764,10 @@ for idx, key in enumerate(card_keys):
         continue
 
     if use_cagr_headline:
-        primary_lbl = f"CAGR (Ann. · {win_years:.2f}y)"
+        primary_lbl = "Annualized Return (CAGR)"
         primary_val = m["cagr_pct"]
     else:
-        primary_lbl = f"Period Return ({n_ret_days}d)"
+        primary_lbl = f"Period Return ({timeframe})"
         primary_val = m["cum_return_pct"]
 
     primary_cls = _color_cls(primary_val)
