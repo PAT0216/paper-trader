@@ -178,7 +178,8 @@ class RiskManager:
         portfolio_value: float,
         historical_data: pd.DataFrame,
         current_holdings: Dict[str, float],
-        current_prices: Dict[str, float]
+        current_prices: Dict[str, float],
+        predicted_volatility: Optional[float] = None,
     ) -> Tuple[int, str]:
         """
         Calculate optimal position size based on volatility, portfolio constraints,
@@ -192,6 +193,9 @@ class RiskManager:
             historical_data: OHLC data for volatility calculation
             current_holdings: Dict of {ticker: shares} for current positions
             current_prices: Dict of {ticker: price} for current prices
+            predicted_volatility: Optional causal 21-day forecasted annualized volatility
+                from VolatilityRiskModel. Falls back to trailing historical volatility
+                when None or non-finite.
             
         Returns:
             Tuple of (shares_to_buy, reason) where reason explains the sizing logic
@@ -223,7 +227,12 @@ class RiskManager:
         max_shares_by_position_limit = int(remaining_position_value / current_price)
         
         # Step 2: Calculate volatility-adjusted position size
-        volatility = self._calculate_volatility(historical_data)
+        vol_source = "trailing"
+        if predicted_volatility is not None and np.isfinite(predicted_volatility) and predicted_volatility > 0:
+            volatility = float(predicted_volatility)
+            vol_source = "forecast"
+        else:
+            volatility = self._calculate_volatility(historical_data)
         if volatility is None or volatility == 0:
             volatility_adjusted_shares = max_shares_by_position_limit
             vol_reason = "using default sizing"
@@ -233,7 +242,7 @@ class RiskManager:
             target_vol = 0.20
             vol_scalar = min(target_vol / volatility, 1.5)  # Cap at 1.5x adjustment
             volatility_adjusted_shares = int(max_shares_by_position_limit * vol_scalar)
-            vol_reason = f"vol={volatility:.2%}, scalar={vol_scalar:.2f}"
+            vol_reason = f"vol={volatility:.2%} ({vol_source}), scalar={vol_scalar:.2f}"
         
         # Step 3: Check sector concentration limits
         sector = self.sector_map.get(ticker, 'Other')

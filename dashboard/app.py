@@ -527,6 +527,30 @@ def load_portfolio_snapshot() -> dict:
 
 
 @st.cache_data(ttl=300)
+def load_risk_health() -> dict:
+    path = _repo_path("data/risk_health.json")
+    if os.path.exists(path):
+        try:
+            with open(path, "r") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+
+@st.cache_data(ttl=300)
+def load_model_registry() -> dict:
+    path = _repo_path("models/model_registry.json")
+    if os.path.exists(path):
+        try:
+            with open(path, "r") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+
+@st.cache_data(ttl=300)
 def load_spy_series() -> pd.Series:
     path = _repo_path("data/spy_benchmark.json")
     if os.path.exists(path):
@@ -923,11 +947,12 @@ st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
 
 # ============ DEEP-DIVE ANALYTICAL TABS ============
-tab_tearsheet, tab_holdings, tab_trades = st.tabs(
+tab_tearsheet, tab_holdings, tab_trades, tab_risk_health = st.tabs(
     [
         "Tearsheet & Risk",
         "Holdings & Exposure",
         "Execution & Trade Audit",
+        "Risk & Model Health",
     ]
 )
 
@@ -1215,6 +1240,299 @@ with tab_trades:
         if "reason" in fills.columns:
             disp["Reason"] = fills["reason"].fillna("").astype(str)
         st.dataframe(disp, use_container_width=True, hide_index=True, height=380)
+
+
+# -------- TAB 4: RISK & MODEL HEALTH --------
+with tab_risk_health:
+    risk_health = load_risk_health()
+    model_registry = load_model_registry()
+
+    if not risk_health and not model_registry:
+        st.info(
+            "Risk forecasting & promotion gate telemetry not yet generated. "
+            "Run `python scripts/utils/retrain_with_gate.py` to populate `data/risk_health.json` "
+            "and `models/model_registry.json`."
+        )
+    else:
+        mkt = risk_health.get("market_risk", {})
+        drift = risk_health.get("drift_monitor", {})
+        trace = risk_health.get("conformal_trace", {})
+        latest_gate = risk_health.get("latest_gate_record", {})
+        active_champ = model_registry.get("active_champion", {})
+
+        as_of = risk_health.get("as_of_date", "--")
+        bench_lbl = mkt.get("ticker", "Market Index")
+        st.markdown(
+            f"""
+            <div class="sec-bar" style="margin-top: 8px;">
+                <p class="sec-title">Forward Volatility Forecast &amp; Adaptive Conformal Monitor</p>
+                <p class="sec-note">Benchmark: {bench_lbl} · As of {as_of} · Strict h=21d delayed feedback</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        # 4 Executive Risk & MLOps KPI Cards
+        rk_cols = st.columns(4, gap="small")
+
+        pred_v = mkt.get("pred_vol_pct")
+        lo_v = mkt.get("lower_90_pct")
+        hi_v = mkt.get("upper_90_pct")
+        tr_v = mkt.get("trailing_21d_vol_pct")
+        with rk_cols[0]:
+            st.markdown(
+                f"""
+                <div class="kpi-card" style="border-top-color: #38bdf8;">
+                    <div class="kpi-head">
+                        <span class="kpi-name">21D Forecast Vol</span>
+                        <span class="kpi-tag">RIDGE HAR-X</span>
+                    </div>
+                    <div>
+                        <div class="kpi-primary-label">Annualized Volatility</div>
+                        <div class="kpi-primary-val" style="color: #38bdf8;">{_fmt_num(pred_v, 1, '%')}</div>
+                        <div class="kpi-subline">
+                            90% Band: [{_fmt_num(lo_v, 1, '%')}, {_fmt_num(hi_v, 1, '%')}]<br>
+                            <span class="kpi-subline-muted">Trailing 21d: {_fmt_num(tr_v, 1, '%')}</span>
+                        </div>
+                    </div>
+                    <div class="kpi-grid">
+                        <div><div class="kpi-cell-lbl">OOS R2</div><div class="kpi-cell-val">{_fmt_num(mkt.get('oos_r2_log_vol'), 2)}</div></div>
+                        <div><div class="kpi-cell-lbl">QLIKE</div><div class="kpi-cell-val">{_fmt_num(mkt.get('oos_qlike'), 3)}</div></div>
+                        <div><div class="kpi-cell-lbl">Band Width</div><div class="kpi-cell-val">{_fmt_num(mkt.get('aci_avg_width_pct'), 1, '%')}</div></div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        sp_prob = mkt.get("spike_prob_pct")
+        sp_thr = mkt.get("spike_threshold_pct")
+        sp_color = "#f87171" if (sp_prob is not None and sp_prob >= 60.0) else ("#f59e0b" if (sp_prob is not None and sp_prob >= 35.0) else "#10b981")
+        with rk_cols[1]:
+            st.markdown(
+                f"""
+                <div class="kpi-card" style="border-top-color: {sp_color};">
+                    <div class="kpi-head">
+                        <span class="kpi-name">Vol Spike Probability</span>
+                        <span class="kpi-tag">ISOTONIC</span>
+                    </div>
+                    <div>
+                        <div class="kpi-primary-label">P(21D Vol &ge; {_fmt_num(sp_thr, 0, '%')})</div>
+                        <div class="kpi-primary-val" style="color: {sp_color};">{_fmt_num(sp_prob, 1, '%')}</div>
+                        <div class="kpi-subline">
+                            Calibrated regime-spike risk<br>
+                            <span class="kpi-subline-muted">80th-pct threshold: {_fmt_num(sp_thr, 1, '%')}</span>
+                        </div>
+                    </div>
+                    <div class="kpi-grid">
+                        <div><div class="kpi-cell-lbl">Horizon</div><div class="kpi-cell-val">21d</div></div>
+                        <div><div class="kpi-cell-lbl">Universe</div><div class="kpi-cell-val">{risk_health.get('n_universe_tickers', '--')}</div></div>
+                        <div><div class="kpi-cell-lbl">Macro</div><div class="kpi-cell-val">{'FRED' if risk_health.get('macro_enabled') else 'OHLCV'}</div></div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        drift_status = drift.get("status", "UNKNOWN")
+        rc_60 = drift.get("rolling_60d_coverage")
+        fc_all = drift.get("full_oos_coverage")
+        rc_60_pct = rc_60 * 100.0 if rc_60 is not None else None
+        fc_all_pct = fc_all * 100.0 if fc_all is not None else None
+        dr_color = "#10b981" if drift_status == "HEALTHY" else ("#f59e0b" if drift_status == "REGIME_SHIFT_ALERT" else "#94a3b8")
+        with rk_cols[2]:
+            st.markdown(
+                f"""
+                <div class="kpi-card" style="border-top-color: {dr_color};">
+                    <div class="kpi-head">
+                        <span class="kpi-name">Conformal Coverage</span>
+                        <span class="kpi-tag">{drift_status.replace('_', ' ')}</span>
+                    </div>
+                    <div>
+                        <div class="kpi-primary-label">Rolling 60D Coverage</div>
+                        <div class="kpi-primary-val" style="color: {dr_color};">{_fmt_num(rc_60_pct, 1, '%')}</div>
+                        <div class="kpi-subline">
+                            Target: 90.0% · Alert &lt; 82.0%<br>
+                            <span class="kpi-subline-muted">Full OOS: {_fmt_num(fc_all_pct, 1, '%')}</span>
+                        </div>
+                    </div>
+                    <div class="kpi-grid">
+                        <div><div class="kpi-cell-lbl">Matured</div><div class="kpi-cell-val">{drift.get('n_matured', '--')}</div></div>
+                        <div><div class="kpi-cell-lbl">Delay</div><div class="kpi-cell-val">21d</div></div>
+                        <div><div class="kpi-cell-lbl">Last Eval</div><div class="kpi-cell-val">{str(drift.get('last_date', '--'))[5:]}</div></div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        gate_dec = latest_gate.get("decision") or active_champ.get("last_decision", "--")
+        active_mt = active_champ.get("model_type") or risk_health.get("active_model_type", "--")
+        gate_color = "#10b981" if gate_dec in ("PROMOTED", "INITIAL_PROMOTE") else ("#f59e0b" if gate_dec == "FALLBACK_LOG_HAR" else "#38bdf8")
+        with rk_cols[3]:
+            st.markdown(
+                f"""
+                <div class="kpi-card" style="border-top-color: {gate_color};">
+                    <div class="kpi-head">
+                        <span class="kpi-name">CT Promotion Gate</span>
+                        <span class="kpi-tag">{active_mt.upper()}</span>
+                    </div>
+                    <div>
+                        <div class="kpi-primary-label">Latest Gate Decision</div>
+                        <div class="kpi-primary-val" style="color: {gate_color}; font-size: 1.25rem; padding-top: 4px;">{gate_dec}</div>
+                        <div class="kpi-subline">
+                            Purged Val QLIKE: {_fmt_num(latest_gate.get('challenger_qlike'), 4)}<br>
+                            <span class="kpi-subline-muted">Log-HAR Base: {_fmt_num(latest_gate.get('baseline_log_har_qlike'), 4)}</span>
+                        </div>
+                    </div>
+                    <div class="kpi-grid">
+                        <div><div class="kpi-cell-lbl">Val R2</div><div class="kpi-cell-val">{_fmt_num(latest_gate.get('challenger_r2_log_vol'), 2)}</div></div>
+                        <div><div class="kpi-cell-lbl">DM p-val</div><div class="kpi-cell-val">{_fmt_num(latest_gate.get('dm_vs_log_har_p_value'), 4)}</div></div>
+                        <div><div class="kpi-cell-lbl">Purge</div><div class="kpi-cell-val">{latest_gate.get('purge_days', 21)}d</div></div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        # Conformal Band vs Realized Volatility Chart
+        if trace and trace.get("dates"):
+            st.markdown(
+                """
+                <div class="sec-bar">
+                    <p class="sec-title">Adaptive Conformal 90% Volatility Band vs. Realized 21D Volatility</p>
+                    <p class="sec-note">Out-of-sample walk-forward forecasts · Shaded 90% multiplicative safety band</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            cfig = go.Figure()
+            t_dates = trace["dates"]
+            cfig.add_trace(
+                go.Scatter(
+                    x=t_dates,
+                    y=trace["upper_pct"],
+                    mode="lines",
+                    line=dict(width=0),
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
+            )
+            cfig.add_trace(
+                go.Scatter(
+                    x=t_dates,
+                    y=trace["lower_pct"],
+                    mode="lines",
+                    line=dict(width=0),
+                    fill="tonexty",
+                    fillcolor="rgba(56, 189, 248, 0.14)",
+                    name="90% Adaptive Conformal Band",
+                    hovertemplate="Band Lower: %{y:.1f}%<extra></extra>",
+                )
+            )
+            cfig.add_trace(
+                go.Scatter(
+                    x=t_dates,
+                    y=trace["pred_vol_pct"],
+                    mode="lines",
+                    name="21D Forecast Volatility",
+                    line=dict(color="#38bdf8", width=2.0),
+                    hovertemplate="Forecast: %{y:.1f}%<extra></extra>",
+                )
+            )
+            cfig.add_trace(
+                go.Scatter(
+                    x=t_dates,
+                    y=trace["realized_vol_pct"],
+                    mode="lines",
+                    name="Realized 21D Forward Vol",
+                    line=dict(color="#f8fafc", width=1.4, dash="dot"),
+                    hovertemplate="Realized: %{y:.1f}%<extra></extra>",
+                )
+            )
+            cfig.update_layout(
+                template="plotly_dark",
+                paper_bgcolor="#111622",
+                plot_bgcolor="#111622",
+                height=310,
+                margin=dict(l=12, r=16, t=14, b=10),
+                hovermode="x unified",
+                legend=dict(
+                    orientation="h",
+                    yanchor="bottom",
+                    y=1.01,
+                    xanchor="left",
+                    x=0.0,
+                    font=dict(size=11, color="#cbd5e1"),
+                    bgcolor="rgba(0,0,0,0)",
+                ),
+                xaxis=dict(
+                    gridcolor="#1a2234",
+                    tickfont=dict(family="JetBrains Mono, monospace", size=10, color="#94a3b8"),
+                ),
+                yaxis=dict(
+                    title="Annualized Vol (%)",
+                    title_font=dict(size=11, color="#94a3b8"),
+                    gridcolor="#1a2234",
+                    tickfont=dict(family="JetBrains Mono, monospace", size=10, color="#94a3b8"),
+                    ticksuffix="%",
+                ),
+            )
+            st.plotly_chart(cfig, use_container_width=True, config={"displayModeBar": False})
+
+        # Active Holdings Forward Risk Table
+        holdings_risk = risk_health.get("portfolio_ticker_risk", [])
+        if holdings_risk:
+            st.markdown(
+                """
+                <div class="sec-bar">
+                    <p class="sec-title">Active Holdings Forward Volatility &amp; Sizing Scalars</p>
+                    <p class="sec-note">Sorted by highest forecasted 21D risk · Target vol = 20% (cap 1.50x)</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            hr_rows = [
+                {
+                    "Ticker": r["ticker"],
+                    "Books": r["strategies"],
+                    "21D Forecast Vol": f"{r['pred_vol_pct']:.1f}%",
+                    "90% Conformal Band": f"[{r['lower_90_pct']:.1f}%, {r['upper_90_pct']:.1f}%]",
+                    "Trailing 21D Vol": f"{r['trailing_21d_vol_pct']:.1f}%",
+                    "Spike Prob": f"{r['spike_prob_pct']:.1f}%",
+                    "Inv-Vol Scalar": f"{r['risk_scalar']:.2f}x",
+                }
+                for r in holdings_risk
+            ]
+            st.dataframe(pd.DataFrame(hr_rows), use_container_width=True, hide_index=True, height=340)
+
+        # CT Promotion Gate Audit History
+        gate_hist = model_registry.get("history", [])
+        if gate_hist:
+            st.markdown(
+                """
+                <div class="sec-bar">
+                    <p class="sec-title">Champion / Challenger Promotion Gate Audit Log</p>
+                    <p class="sec-note">Immutable retraining decisions · Purged validation before promotion</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            gh_rows = [
+                {
+                    "UTC Timestamp": h.get("timestamp_utc", "--"),
+                    "Decision": h.get("decision", "--"),
+                    "Active Model": h.get("active_model_type", "--"),
+                    "Val Window": f"{h.get('val_start', '--')} to {h.get('val_end', '--')}",
+                    "Chall. QLIKE": _fmt_num(h.get("challenger_qlike"), 4),
+                    "Log-HAR QLIKE": _fmt_num(h.get("baseline_log_har_qlike"), 4),
+                    "DM p-val": _fmt_num(h.get("dm_vs_log_har_p_value"), 4),
+                    "Git SHA": h.get("git_sha", "--"),
+                    "Reason": h.get("reason", ""),
+                }
+                for h in reversed(gate_hist[-15:])
+            ]
+            st.dataframe(pd.DataFrame(gh_rows), use_container_width=True, hide_index=True)
 
 
 # ============ FOOTER ============

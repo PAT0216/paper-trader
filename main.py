@@ -314,6 +314,19 @@ def main():
             cash = pf.get_last_balance()
             portfolio_value = pf.get_portfolio_value(current_prices)
             available_cash = cash - config['portfolio']['min_cash_buffer']
+
+            # Optional causal 21-day volatility risk model (graceful fallback to trailing vol)
+            vol_risk_model = None
+            try:
+                import os as _os
+                vol_model_path = "models/vol_risk_model.joblib"
+                if _os.path.exists(vol_model_path):
+                    from src.forecasting.volatility_model import VolatilityRiskModel
+                    vol_risk_model = VolatilityRiskModel.load(vol_model_path)
+                    print(f" Loaded causal volatility risk model ({vol_risk_model.model_type}) for position sizing")
+            except Exception as _vol_err:
+                print(f" Volatility risk model unavailable (using trailing vol): {_vol_err}")
+                vol_risk_model = None
             
             if available_cash > 0:
                 print(f"\n Available Cash for Buys: ${available_cash:.2f}")
@@ -325,6 +338,12 @@ def main():
                     
                     raw_price = current_prices[ticker]
                     exec_price, _ = cost_model.calculate_execution_price('BUY', raw_price, 1)
+
+                    pred_vol = (
+                        vol_risk_model.predict_latest_volatility(data_dict[ticker])
+                        if vol_risk_model is not None
+                        else None
+                    )
                     
                     shares, sizing_reason = risk_mgr.calculate_position_size(
                         ticker=ticker,
@@ -333,7 +352,8 @@ def main():
                         portfolio_value=portfolio_value,
                         historical_data=data_dict[ticker],
                         current_holdings=current_holdings,
-                        current_prices=current_prices
+                        current_prices=current_prices,
+                        predicted_volatility=pred_vol,
                     )
                     
                     if position_multiplier < 1.0 and shares > 0:
