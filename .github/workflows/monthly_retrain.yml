@@ -94,13 +94,18 @@ jobs:
           
           git commit -m "Weekly retrain: models updated $(date +%Y-%m-%d)"
           
-          git pull --rebase origin main --allow-unrelated-histories || {
-            echo "Rebase failed, trying merge..."
-            git rebase --abort 2>/dev/null || true
-            git pull origin main --no-rebase || true
-          }
-          
-          git push origin main || echo "Push failed, will retry next run"
+          for i in 1 2 3; do
+            git push origin main && exit 0
+            echo "Push failed (attempt $i), rebasing..."
+            git pull --rebase origin main || {
+              git rebase --abort 2>/dev/null || true
+              echo "ERROR: Rebase conflict during model push"
+              exit 1
+            }
+            sleep 5
+          done
+          echo "ERROR: Failed to push retrained models after 3 attempts"
+          exit 1
 
       - name: Move Docker cache
         if: always()

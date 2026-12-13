@@ -68,37 +68,37 @@ def cleanup_tmp():
 
 
 def download_from_s3(strategy: str):
-    """Download market.db and ledgers from S3 to /tmp/data/"""
+    """Download market.db and ledgers from S3 to /tmp/data/. Fails fast if market.db is missing."""
     try:
         s3.download_file(BUCKET_NAME, 'market.db', TMP_DB_PATH)
         print(f"Downloaded market.db from S3 to {TMP_DB_PATH}")
     except Exception as e:
-        print(f"No market.db in S3 (first run?): {e}")
+        raise RuntimeError(f"Fatal: could not download market.db from S3 ({BUCKET_NAME}): {e}") from e
     
     # Download S&P 500 ticker list (prevents Wikipedia fetch timeout)
     try:
         tickers_path = f'{TMP_DATA_DIR}/sp500_tickers.txt'
         s3.download_file(BUCKET_NAME, 'sp500_tickers.txt', tickers_path)
-        print(f"Downloaded sp500_tickers.txt from S3")
+        print("Downloaded sp500_tickers.txt from S3")
     except Exception as e:
-        print(f"No sp500_tickers.txt in S3: {e}")
+        print(f"Warning: No sp500_tickers.txt in S3: {e}")
     
     try:
         ledger_key = f'ledgers/ledger_{strategy}.csv'
         ledger_path = f'{TMP_LEDGER_DIR}/ledger_{strategy}.csv'
         s3.download_file(BUCKET_NAME, ledger_key, ledger_path)
-        print(f"Downloaded ledger from S3")
+        print("Downloaded ledger from S3")
     except Exception as e:
-        print(f"No ledger in S3 (first run?): {e}")
+        print(f"Warning: No ledger in S3 (first run?): {e}")
     
     # Download snapshot for consolidated update
     try:
         snapshot_key = f'snapshots/{strategy}.json'
         snapshot_path = f'{TMP_SNAPSHOT_DIR}/{strategy}.json'
         s3.download_file(BUCKET_NAME, snapshot_key, snapshot_path)
-        print(f"Downloaded snapshot from S3")
+        print("Downloaded snapshot from S3")
     except Exception as e:
-        print(f"No snapshot in S3 (first run?): {e}")
+        print(f"Warning: No snapshot in S3 (first run?): {e}")
 
 
 def upload_to_s3(strategy: str):
@@ -150,9 +150,9 @@ def download_from_github(strategy: str):
             if e.code == 404:
                 print(f"{repo_path} not found in GitHub (first run?)")
             else:
-                print(f"Error downloading {repo_path}: {e}")
+                raise RuntimeError(f"Fatal: GitHub download failed for {repo_path} (HTTP {e.code}): {e}") from e
         except Exception as e:
-            print(f"Error downloading {repo_path}: {e}")
+            raise RuntimeError(f"Fatal: GitHub download failed for {repo_path}: {e}") from e
 
 
 # ============ GitHub API Functions ============
@@ -335,45 +335,47 @@ def handler(event, context):
         
         original_cwd = os.getcwd()
         os.chdir('/tmp')
-        print(f"Changed working directory to /tmp")
+        print("Changed working directory to /tmp")
         
-        # 3. Run the trading logic
-        # Note: Even on non-rebalance days, we run main.py which handles VALUE updates
-        # The strategy itself determines if trades should be made
-        print("\n=== Running Trading Logic ===")
-        from main import main as run_trading
-        import sys
-        
-        # Override retrain_daily - Lambda uses pre-trained model from container
-        # Retraining exceeds Lambda's 3008 MB memory limit
-        import yaml
-        config_path = os.path.join('/tmp', 'config', 'settings.yaml')
-        if os.path.exists(config_path):
-            with open(config_path) as f:
-                config = yaml.safe_load(f)
-            config['model']['retrain_daily'] = False
-            with open(config_path, 'w') as f:
-                yaml.dump(config, f, default_flow_style=False)
-            print("Disabled retrain_daily for Lambda (using pre-trained model)")
-        
-        # Set arguments for main.py
-        sys.argv = ['main.py', '--mode', 'trade', '--strategy', strategy, '--portfolio', strategy]
-        
-        # Run trading (handles both rebalance and non-rebalance days)
-        run_trading()
-        
-        # 4. Run snapshot computation while CWD is still /tmp
-        # (script uses relative paths like data/snapshots/ which must resolve to /tmp/data/)
-        run_snapshot_computation(strategy)
-        
-        # 5. Change back to original directory
-        os.chdir(original_cwd)
+        try:
+            # 3. Run the trading logic
+            # Note: main.py enforces monthly rebalance for Momentum while running daily stop-loss/drawdown checks
+            print("\n=== Running Trading Logic ===")
+            from main import main as run_trading
+            import sys
+            
+            # Disable daily retraining via BOTH env var and /tmp/config/settings.yaml
+            os.environ['PAPER_TRADER_DISABLE_RETRAIN'] = 'true'
+            os.environ['PAPER_TRADER_CONFIG'] = '/tmp/config/settings.yaml'
+            import yaml
+            config_path = os.path.join('/tmp', 'config', 'settings.yaml')
+            if os.path.exists(config_path):
+                with open(config_path) as f:
+                    config = yaml.safe_load(f)
+                config['model']['retrain_daily'] = False
+                with open(config_path, 'w') as f:
+                    yaml.dump(config, f, default_flow_style=False)
+                print("Disabled retrain_daily for Lambda (using pre-trained model)")
+            
+            # Set arguments for main.py
+            sys.argv = ['main.py', '--mode', 'trade', '--strategy', strategy, '--portfolio', strategy]
+            
+            # Run trading (main.py enforces rebalance cadence + daily stop-loss/drawdown)
+            run_trading()
+            
+            # 4. Run snapshot computation while CWD is still /tmp
+            run_snapshot_computation(strategy)
+        finally:
+            # 5. Always restore original working directory
+            os.chdir(original_cwd)
         
         # 6. Upload to S3 (backup - ledger + per-strategy snapshot only)
         upload_to_s3(strategy)
         
-        # 7. Commit to GitHub (for dashboard)
-        commit_to_github(strategy)
+        # 7. Commit to GitHub (for dashboard) - fail loudly if PAT is configured and commit fails
+        committed = commit_to_github(strategy)
+        if GITHUB_PAT and not committed:
+            raise RuntimeError(f"Failed to commit ledger_{strategy}.csv to GitHub")
         
         elapsed = (pt_now() - start_time).total_seconds()
         return {

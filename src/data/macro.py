@@ -208,49 +208,48 @@ def get_current_vix(use_cache: bool = True) -> float:
 
 def merge_macro_features(
     stock_df: pd.DataFrame,
-    macro_df: pd.DataFrame
+    macro_df: pd.DataFrame,
+    publication_lag_bdays: int = 1
 ) -> pd.DataFrame:
     """
-    Merge macro features with stock data.
+    Merge macro features with stock data with causal FRED publication lag.
     
-    Aligns macro data to stock trading dates using forward-fill
-    to ensure no look-ahead bias (uses last known macro value).
-    
-    Args:
-        stock_df: Stock OHLCV DataFrame with DatetimeIndex
-        macro_df: Macro DataFrame from fetch_fred_data()
-        
-    Returns:
-        Stock DataFrame with macro columns added
+    Shifts FRED observations forward by `publication_lag_bdays` business days
+    before backward merge_asof so day-t equity bars never peek at macro prints
+    published after day-t market close.
     """
-    if macro_df.empty:
+    if macro_df is None or macro_df.empty:
         return stock_df
     
-    # Ensure both have DatetimeIndex
     stock_df = stock_df.copy()
+    macro_local = macro_df.copy()
     
-    # Make sure index is timezone-naive for merge
-    if hasattr(stock_df.index, 'tz') and stock_df.index.tz is not None:
+    # Make sure both indices are timezone-naive DatetimeIndex and sorted
+    stock_df.index = pd.to_datetime(stock_df.index)
+    macro_local.index = pd.to_datetime(macro_local.index)
+    if stock_df.index.tz is not None:
         stock_df.index = stock_df.index.tz_localize(None)
-    if hasattr(macro_df.index, 'tz') and macro_df.index.tz is not None:
-        macro_df.index = macro_df.index.tz_localize(None)
-    
-    # Align macro to stock dates using merge_asof (forward-looking prevented)
-    # This ensures we only use macro data available at time t
+    if macro_local.index.tz is not None:
+        macro_local.index = macro_local.index.tz_localize(None)
+
+    orig_index_name = stock_df.index.name or 'Date'
+    stock_df = stock_df.sort_index()
+    macro_local = macro_local.sort_index()
+
+    if publication_lag_bdays > 0:
+        macro_local.index = macro_local.index + pd.offsets.BDay(publication_lag_bdays)
+
+    left = stock_df.reset_index().rename(columns={stock_df.index.name or 'index': '_merge_dt'})
+    right = macro_local.reset_index().rename(columns={macro_local.index.name or 'index': '_merge_dt'})
+
     merged = pd.merge_asof(
-        stock_df.reset_index(),
-        macro_df.reset_index(),
-        left_on=stock_df.index.name or 'Date',
-        right_on=macro_df.index.name or 'Date',
-        direction='backward'  # Use most recent available macro data
+        left.sort_values('_merge_dt'),
+        right.sort_values('_merge_dt'),
+        on='_merge_dt',
+        direction='backward'
     )
-    
-    # Restore index
-    if 'Date' in merged.columns:
-        merged = merged.set_index('Date')
-    elif stock_df.index.name and stock_df.index.name in merged.columns:
-        merged = merged.set_index(stock_df.index.name)
-    
+    merged = merged.set_index('_merge_dt')
+    merged.index.name = orig_index_name
     return merged
 
 

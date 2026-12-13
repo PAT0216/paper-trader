@@ -234,59 +234,61 @@ def run_daily_monitor():
     """
     from src.data.cache import DataCache
     from src.trading.portfolio import Portfolio
+    from datetime import timedelta
     
     print(f"=== Daily Portfolio Monitor - {datetime.now().strftime('%Y-%m-%d %H:%M')} ===")
     
-    # Initialize
-    tracker = PortfolioTracker()
+    # Initialize with unified ledger path
+    portfolio = Portfolio(portfolio_id="momentum")
+    tracker = PortfolioTracker(ledger_path=portfolio.ledger_file)
     cache = DataCache()
-    portfolio = Portfolio()
     
     # Get current holdings
-    holdings = tracker.get_current_holdings()
+    holdings = portfolio.get_holdings()
     print(f"Current positions: {len(holdings)}")
     
     if not holdings:
         print("No positions to monitor")
         return
     
-    # Fetch latest prices
+    # Fetch latest prices using valid DataCache.get_price_data(ticker, start_date=...) signature
+    start_date = (datetime.now() - timedelta(days=14)).strftime('%Y-%m-%d')
     prices = {}
     for ticker in holdings:
-        df = cache.get_price_data(ticker, period='5d')
+        df = cache.get_price_data(ticker, start_date=start_date)
         if df is not None and len(df) > 0:
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
-            prices[ticker] = df['Close'].iloc[-1]
+            price_col = 'Adj Close' if 'Adj Close' in df.columns else 'Close'
+            prices[ticker] = float(df[price_col].iloc[-1])
     
     # Check for stale data
     stale = tracker.check_data_staleness(prices, holdings)
     if stale:
-        print(f"⚠️  Stale data for: {stale}")
+        print(f"Warning: Stale data for: {stale}")
     
-    # Calculate portfolio value
-    cash = portfolio.get_last_balance() if hasattr(portfolio, 'get_last_balance') else 0
+    # Calculate portfolio value using authoritative cash balance
+    cash = portfolio.get_last_balance()
     snapshot = tracker.create_snapshot(holdings, prices, cash)
     
     # Log daily value
     tracker.log_daily_value(snapshot)
     
     # Print summary
-    print(f"\n📊 Portfolio Value: ${snapshot.total_value:,.2f}")
+    print(f"\nPortfolio Value: ${snapshot.total_value:,.2f}")
     print(f"   Daily Return: {snapshot.daily_return:+.2%}")
     print(f"   Cumulative: {snapshot.cumulative_return:+.2%}")
     
-    # Check drawdown
-    # In production, load peak from persistent storage
-    peak = snapshot.total_value  # Placeholder
+    # Check drawdown against persisted ledger high-water mark
+    peak = max(portfolio.get_peak_portfolio_value(), snapshot.total_value)
     warning, halt, dd = tracker.check_drawdown(snapshot.total_value, peak)
     
     if warning:
-        print(f"⚠️  DRAWDOWN WARNING: {dd:.1%}")
+        print(f"DRAWDOWN WARNING: {dd:.1%}")
     if halt:
-        print(f"🛑 DRAWDOWN HALT: {dd:.1%}")
+        print(f"DRAWDOWN HALT: {dd:.1%}")
     
-    print("\n✅ Daily monitoring complete (no trades executed)")
+    print("\nDaily monitoring complete (no trades executed)")
 
 
 if __name__ == "__main__":

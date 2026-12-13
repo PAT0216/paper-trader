@@ -38,14 +38,16 @@ def get_latest_prices(tickers: List[str], db_path: str) -> Dict[str, float]:
     
     con = sqlite3.connect(db_path)
     try:
-        ticker_list = ','.join([f"'{t}'" for t in tickers])
+        placeholders = ','.join(['?'] * len(tickers))
         query = f"""
             SELECT ticker, date, COALESCE(adj_close, close) AS price
             FROM price_data
-            WHERE ticker IN ({ticker_list})
+            WHERE ticker IN ({placeholders})
             ORDER BY date DESC
         """
-        df = pd.read_sql_query(query, con)
+        df = pd.read_sql_query(query, con, params=list(tickers))
+        if df.empty:
+            return {}
         
         # Get latest price for each ticker
         latest = df.groupby('ticker').first().reset_index()
@@ -91,8 +93,13 @@ def compute_portfolio_value(
     Returns:
         Total portfolio value
     """
-    total = cash
+    total = float(cash)
+    missing_tickers = []
     for ticker, shares in holdings.items():
-        if ticker in prices:
-            total += shares * prices[ticker]
+        if ticker in prices and pd.notna(prices[ticker]):
+            total += shares * float(prices[ticker])
+        else:
+            missing_tickers.append(ticker)
+    if missing_tickers:
+        print(f"  Warning: Missing prices for held tickers {missing_tickers} (valued at $0)")
     return total

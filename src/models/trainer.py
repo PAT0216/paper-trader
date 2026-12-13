@@ -30,6 +30,52 @@ RESULTS_BACKTEST_DIR = "results/backtest"  # Backtest results go here
 N_NOISE_FEATURES = 5
 
 
+def purged_date_splits(dates, n_splits: int = 5, purge_days: int = 1, embargo_days: int = 0):
+    """
+    Generate walk-forward (train_idx, test_idx) splits strictly by unique sorted calendar dates
+    with a purge + embargo gap so multi-ticker panel rows on the same date never straddle
+    train/test and multi-day forward targets never overlap validation labels.
+
+    Guarantees: max(dates[train_idx]) < min(dates[test_idx]) with at least
+    (purge_days + embargo_days) unique trading dates removed from the tail of each train window.
+    """
+    date_arr = pd.to_datetime(dates)
+    unique_dates = np.array(sorted(pd.unique(date_arr)))
+    n_dates = len(unique_dates)
+    gap = max(int(purge_days), 0) + max(int(embargo_days), 0)
+
+    if n_dates < n_splits + 2:
+        raise ValueError(f"Not enough unique dates ({n_dates}) for {n_splits} purged splits")
+
+    fold_size = n_dates // (n_splits + 1)
+    if fold_size < 1:
+        raise ValueError(f"Fold size too small for {n_dates} dates and {n_splits} splits")
+
+    splits = []
+    for k in range(1, n_splits + 1):
+        test_start_pos = k * fold_size
+        test_end_pos = (k + 1) * fold_size if k < n_splits else n_dates
+        train_end_pos = test_start_pos - gap
+        if train_end_pos <= 0 or test_start_pos >= test_end_pos:
+            continue
+
+        train_cutoff = unique_dates[train_end_pos - 1]
+        test_start = unique_dates[test_start_pos]
+        test_end = unique_dates[test_end_pos - 1]
+
+        train_idx = np.where(date_arr <= train_cutoff)[0]
+        test_idx = np.where((date_arr >= test_start) & (date_arr <= test_end))[0]
+        if len(train_idx) > 0 and len(test_idx) > 0:
+            splits.append((train_idx, test_idx))
+
+    if not splits:
+        raise ValueError(
+            f"Purged split produced 0 valid folds (n_dates={n_dates}, n_splits={n_splits}, gap={gap})"
+        )
+
+    return splits
+
+
 def select_features_better_than_noise(X, y, feature_names, n_noise=N_NOISE_FEATURES):
     """
     Train a quick model with real features + random noise to identify
@@ -75,10 +121,10 @@ def select_features_better_than_noise(X, y, feature_names, n_noise=N_NOISE_FEATU
         if importances[i] > noise_baseline:
             selected.append(feat)
     
-    # Fallback: if no features beat noise, keep top 8 by importance
+    # Fallback: if no features beat noise, keep top 8 by importance IN ORIGINAL FEATURE ORDER
     if not selected:
-        sorted_idx = np.argsort(importances[:len(feature_names)])[::-1]
-        selected = [feature_names[i] for i in sorted_idx[:8]]
+        top8_idx = set(np.argsort(importances[:len(feature_names)])[::-1][:8].tolist())
+        selected = [feature_names[i] for i in range(len(feature_names)) if i in top8_idx]
     
     return selected
 
@@ -109,14 +155,15 @@ def train_model(data_dict, n_splits=5, save_model=True):
     all_features = []
     
     for ticker, df in data_dict.items():
-        # Step 1: Generate features ONLY (no target)
-        processed_df = generate_features(df, include_target=False)
+        # Step 1: Generate features WITHOUT dropping NaNs so target shift stays contiguous
+        processed_df = generate_features(df, include_target=False, drop_na=False)
         
-        # Step 2: Add target AFTER feature generation
+        # Step 2: Add target on contiguous series BEFORE dropping feature NaNs
         processed_df = create_target(processed_df, target_type='regression', horizon=1)
         
-        # Drop rows where target is NaN (last row since we're predicting next day)
-        processed_df = processed_df.dropna(subset=['Target'])
+        # Drop rows with NaN/inf in features or target
+        processed_df = processed_df.replace([np.inf, -np.inf], np.nan)
+        processed_df = processed_df.dropna(subset=FEATURE_COLUMNS + ['Target'])
         
         all_features.append(processed_df)
     
@@ -127,29 +174,27 @@ def train_model(data_dict, n_splits=5, save_model=True):
     full_df = pd.concat(all_features)
     
     # Sort by date to ensure temporal order
-    full_df = full_df.sort_index()
+    full_df = full_df.sort_index(kind='mergesort')
     
     print(f"   Total samples: {len(full_df):,}")
     print(f"   Date range: {full_df.index.min()} to {full_df.index.max()}")
     
     # Filter to recent data (2010+) for better quality
-    # Older data often has issues: missing values, stock splits, data errors
     MIN_DATE = '2010-01-01'
     full_df = full_df[full_df.index >= MIN_DATE]
     print(f"   After date filter (>= {MIN_DATE}): {len(full_df):,} samples")
     
-    # Prepare X (features) and y (target)
+    # Prepare X (features), y (target), and aligned timestamps
     X = full_df[FEATURE_COLUMNS].values
     y = full_df['Target'].values
+    dates = full_df.index
     
-    # Clean data: replace inf with NaN, then drop NaN rows
-    # This prevents XGBoost "Input contains inf" error
+    # Clean data: replace inf with NaN, then drop NaN rows in lockstep with dates
     X = np.where(np.isinf(X), np.nan, X)
-    
-    # Find rows with NaN in X or y
     valid_rows = ~(np.isnan(X).any(axis=1) | np.isnan(y))
     X = X[valid_rows]
     y = y[valid_rows]
+    dates = dates[valid_rows]
     
     dropped = len(full_df) - len(X)
     if dropped > 0:
@@ -159,15 +204,19 @@ def train_model(data_dict, n_splits=5, save_model=True):
     print(f"   Features: {len(FEATURE_COLUMNS)}")
     print(f"   Target: Next-day return (regression)")
     
-    # Time-Series Cross-Validation
-    print(f"\n[CV] Running {n_splits}-fold Time-Series Cross-Validation...")
-    tscv = TimeSeriesSplit(n_splits=n_splits)
+    # Date-grouped Purged Walk-Forward Cross-Validation (with fold-local feature selection)
+    print(f"\n[CV] Running {n_splits}-fold Purged Date-Grouped Cross-Validation...")
+    splits = purged_date_splits(dates, n_splits=n_splits, purge_days=1, embargo_days=1)
     
     fold_metrics = []
     
-    for fold, (train_idx, test_idx) in enumerate(tscv.split(X)):
+    for fold, (train_idx, test_idx) in enumerate(splits):
         X_train, X_test = X[train_idx], X[test_idx]
         y_train, y_test = y[train_idx], y[test_idx]
+
+        # Fold-local noise-based feature selection (zero leakage from validation fold)
+        fold_features = select_features_better_than_noise(X_train, y_train, FEATURE_COLUMNS)
+        fold_feat_idx = [FEATURE_COLUMNS.index(f) for f in fold_features]
         
         # Train XGBoost Regressor
         model = xgb.XGBRegressor(
@@ -178,10 +227,10 @@ def train_model(data_dict, n_splits=5, save_model=True):
             random_state=42
         )
         
-        model.fit(X_train, y_train)
+        model.fit(X_train[:, fold_feat_idx], y_train)
         
         # Predict on test set
-        y_pred = model.predict(X_test)
+        y_pred = model.predict(X_test[:, fold_feat_idx])
         
         # Calculate metrics
         mse = mean_squared_error(y_test, y_pred)
@@ -402,25 +451,16 @@ def train_model(data_dict, n_splits=5, save_model=True):
 
 
 
-def evaluate_model(model, test_df):
+def evaluate_model(model, test_df, selected_features=None):
     """
     Evaluate model on held-out test data.
-    
-    Args:
-        model: Trained XGBRegressor
-        test_df: DataFrame with OHLCV data
-        
-    Returns:
-        Dict with evaluation metrics
     """
-    # Generate features (no target)
-    processed_df = generate_features(test_df, include_target=False)
-    
-    # Add target
+    processed_df = generate_features(test_df, include_target=False, drop_na=False)
     processed_df = create_target(processed_df, target_type='regression')
-    processed_df = processed_df.dropna(subset=['Target'])
+    feats = list(selected_features) if selected_features is not None else list(FEATURE_COLUMNS)
+    processed_df = processed_df.replace([np.inf, -np.inf], np.nan).dropna(subset=feats + ['Target'])
     
-    X = processed_df[FEATURE_COLUMNS].values
+    X = processed_df[feats].values
     y_true = processed_df['Target'].values
     
     y_pred = model.predict(X)
@@ -475,84 +515,60 @@ def train_ensemble(data_dict, n_splits=5, save_model=True):
     for horizon in HORIZONS:
         print(f"\n[Horizon] Training {horizon}-day horizon model...")
         
-        # Prepare data with specific horizon
+        # Prepare data with specific horizon on contiguous series BEFORE dropna
         all_features = []
         for ticker, df in data_dict.items():
-            processed_df = generate_features(df, include_target=False)
+            processed_df = generate_features(df, include_target=False, drop_na=False)
             processed_df = create_target(processed_df, target_type='regression', horizon=horizon)
-            processed_df = processed_df.dropna(subset=['Target'])
+            processed_df = processed_df.replace([np.inf, -np.inf], np.nan)
+            processed_df = processed_df.dropna(subset=FEATURE_COLUMNS + ['Target'])
             all_features.append(processed_df)
         
         if not all_features:
             print(f"   [Error] No data for {horizon}-day horizon")
             continue
         
-        full_df = pd.concat(all_features).sort_index()
+        full_df = pd.concat(all_features).sort_index(kind='mergesort')
         
         # Filter to recent data (2010+) for better quality
         MIN_DATE = '2010-01-01'
         full_df = full_df[full_df.index >= MIN_DATE]
         
-        # Add noise features for selection (matching fair_comparison approach)
-        noise_features = [f'NOISE_{i}' for i in range(5)]
-        np.random.seed(42)  # Fixed seed for reproducibility
-        for i in range(5):
-            full_df[f'NOISE_{i}'] = np.random.randn(len(full_df))
-        
-        all_with_noise = FEATURE_COLUMNS + noise_features
-        
-        X = full_df[all_with_noise].values
+        X = full_df[FEATURE_COLUMNS].values
         y = full_df['Target'].values
+        dates = pd.to_datetime(full_df.index)
         
-        # Clean data: replace inf with NaN, then drop NaN rows
+        # Clean data: replace inf with NaN, then drop NaN rows in lockstep with dates
         X = np.where(np.isinf(X), np.nan, X)
         valid_rows = ~(np.isnan(X).any(axis=1) | np.isnan(y))
         X = X[valid_rows]
         y = y[valid_rows]
+        dates = dates[valid_rows]
         
         print(f"   Samples: {len(X):,}")
         
         if len(X) < 1000:
             print(f"   [Error] Insufficient samples for {horizon}-day horizon")
             continue
+
+        # STEP 1: Chronological date-grouped train/val split with horizon purge gap
+        unique_dates = np.array(sorted(pd.unique(dates)))
+        val_start_pos = int(len(unique_dates) * 0.8)
+        purge_gap = max(int(horizon), 1)
+        train_end_pos = max(1, val_start_pos - purge_gap)
+        train_cutoff = unique_dates[train_end_pos - 1]
+        val_start = unique_dates[val_start_pos]
+
+        train_mask = dates <= train_cutoff
+        val_mask = dates >= val_start
+        X_train_raw, y_train = X[train_mask], y[train_mask]
+        X_val_raw, y_val = X[val_mask], y[val_mask]
+
+        # STEP 2: Fold-local feature selection on TRAINING split only (zero leakage)
+        val_selected_features = select_features_better_than_noise(X_train_raw, y_train, FEATURE_COLUMNS)
+        val_selected_idx = [FEATURE_COLUMNS.index(f) for f in val_selected_features]
         
-        # STEP 1: Train quick model for feature selection (matching fair_comparison)
-        quick_model = xgb.XGBRegressor(
-            n_estimators=50, 
-            learning_rate=0.1, 
-            max_depth=4, 
-            random_state=42, 
-            verbosity=0
-        )
-        quick_model.fit(X, y)
-        
-        # STEP 2: Select features better than noise
-        importances = quick_model.feature_importances_
-        noise_baseline = np.mean(importances[-5:])  # Last 5 are noise features
-        
-        selected_features = []
-        for i, feat in enumerate(FEATURE_COLUMNS):
-            if importances[i] > noise_baseline:
-                selected_features.append(feat)
-        
-        # Fallback: if no features beat noise, keep top 8
-        if not selected_features:
-            sorted_idx = np.argsort(importances[:len(FEATURE_COLUMNS)])[::-1]
-            selected_features = [FEATURE_COLUMNS[i] for i in sorted_idx[:8]]
-        
-        dropped = len(FEATURE_COLUMNS) - len(selected_features)
-        if dropped > 0:
-            print(f"   Dropped {dropped} features (worse than noise)")
-        
-        # Get indices of selected features for final training
-        selected_indices = [FEATURE_COLUMNS.index(f) for f in selected_features]
-        X_selected = X[:, selected_indices]
-        
-        # STEP 3: Calculate directional accuracy on held-out portion (last 20%)
-        split_idx = int(len(X_selected) * 0.8)
-        X_train, X_val = X_selected[:split_idx], X_selected[split_idx:]
-        y_train, y_val = y[:split_idx], y[split_idx:]
-        
+        # STEP 3: Unbiased validation on held-out post-purge dates
         val_model = xgb.XGBRegressor(
             n_estimators=100,
             learning_rate=0.05,
@@ -561,12 +577,20 @@ def train_ensemble(data_dict, n_splits=5, save_model=True):
             random_state=42,
             verbosity=0
         )
-        val_model.fit(X_train, y_train)
-        y_pred = val_model.predict(X_val)
+        val_model.fit(X_train_raw[:, val_selected_idx], y_train)
+        y_pred = val_model.predict(X_val_raw[:, val_selected_idx])
         dir_acc = ((y_pred > 0) == (y_val > 0)).mean()
-        print(f"   Directional Accuracy (validation): {dir_acc:.2%}")
+        val_spearman = spearmanr(y_pred, y_val)[0]
+        print(f"   Purged Val (gap={purge_gap}d): Dir.Acc={dir_acc:.2%}, Spearman={val_spearman:.4f}")
         
-        # STEP 4: Train final model on ALL selected data (matching fair_comparison)
+        # STEP 4: Final feature selection + production fit on all available history
+        selected_features = select_features_better_than_noise(X, y, FEATURE_COLUMNS)
+        dropped = len(FEATURE_COLUMNS) - len(selected_features)
+        if dropped > 0:
+            print(f"   Dropped {dropped} features (worse than noise)")
+        selected_indices = [FEATURE_COLUMNS.index(f) for f in selected_features]
+        X_selected = X[:, selected_indices]
+
         final_model = xgb.XGBRegressor(
             n_estimators=100,
             learning_rate=0.05,
@@ -579,6 +603,12 @@ def train_ensemble(data_dict, n_splits=5, save_model=True):
         
         ensemble['models'][horizon] = final_model
         ensemble['selected_features'][horizon] = selected_features
+        ensemble.setdefault('training_samples', {})[horizon] = int(len(X))
+        ensemble.setdefault('val_metrics', {})[horizon] = {
+            'dir_accuracy': float(dir_acc),
+            'spearman': float(val_spearman) if not np.isnan(val_spearman) else 0.0,
+            'purge_days': purge_gap,
+        }
         print(f"   [OK] {horizon}-day model ready ({len(selected_features)} features)")
     
     # Save ensemble
@@ -587,15 +617,38 @@ def train_ensemble(data_dict, n_splits=5, save_model=True):
         joblib.dump(ensemble, ENSEMBLE_FILE)
         print(f"\n[Saved] Ensemble saved to {ENSEMBLE_FILE}")
     
-    # Also save single-horizon model for backward compatibility
-    if 1 in ensemble['models']:
+    # Also save portable 1-day JSON + metadata + legacy pickle so Predictor and EnsemblePredictor stay in sync
+    if save_model and 1 in ensemble['models']:
+        import json
+        from datetime import datetime
+        model_1d = ensemble['models'][1]
+        feats_1d = ensemble['selected_features'][1]
+        model_json_path = os.path.join(MODEL_PATH, "xgb_model.json")
+        model_1d.save_model(model_json_path)
+
+        metadata_path = os.path.join(MODEL_PATH, "model_metadata.json")
+        model_metadata = {
+            'selected_features': feats_1d,
+            'all_features': list(FEATURE_COLUMNS),
+            'training_date': datetime.now().isoformat(),
+            'training_samples': int(ensemble.get('training_samples', {}).get(1, 0)),
+            'xgboost_version': xgb.__version__,
+            'ensemble_horizons': list(ensemble['models'].keys()),
+            'val_metrics': ensemble.get('val_metrics', {}),
+            'prediction_stats': {
+                'expected_range': [-0.10, 0.10]
+            },
+        }
+        with open(metadata_path, 'w') as f:
+            json.dump(model_metadata, f, indent=2)
+
         single_model_data = {
-            'model': ensemble['models'][1],
-            'selected_features': ensemble['selected_features'][1],
+            'model': model_1d,
+            'selected_features': feats_1d,
             'all_features': FEATURE_COLUMNS
         }
         joblib.dump(single_model_data, MODEL_FILE)
-        print(f"[Saved] Single model (1-day) saved to {MODEL_FILE}")
+        print(f"[Saved] Synced 1-day JSON ({model_json_path}), metadata, and pickle ({MODEL_FILE})")
     
     print("\n" + "=" * 60)
     print("[OK] MULTI-HORIZON ENSEMBLE TRAINING COMPLETE")

@@ -1,9 +1,19 @@
 import pandas as pd
 import os
+from collections import deque
 from datetime import datetime
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+from src.trading.ledger_utils import compute_cash_and_holdings_from_df
 
 DEFAULT_STOP_LOSS_PCT = 0.08  # 8% stop-loss from entry price
+MARKET_TZ = ZoneInfo("America/New_York")
+
+
+def _default_market_date() -> str:
+    """Return current date in US Eastern market timezone."""
+    return datetime.now(MARKET_TZ).strftime("%Y-%m-%d")
 
 
 class Portfolio:
@@ -58,7 +68,7 @@ class Portfolio:
             })
             # Initialize with starting cash
             self._add_entry(
-                datetime.now().strftime("%Y-%m-%d"), "CASH", "DEPOSIT", 
+                _default_market_date(), "CASH", "DEPOSIT", 
                 1.0, start_cash, start_cash, start_cash, start_cash,
                 strategy="", momentum_score=None
             )
@@ -69,66 +79,144 @@ class Portfolio:
             "date": date,
             "ticker": ticker,
             "action": action,
-            "price": round(price, 2),
+            "price": round(float(price), 4),
             "shares": int(shares),
-            "amount": round(amount, 2),
-            "cash_balance": round(cash_balance, 2),
-            "total_value": round(total_value, 2),
+            "amount": round(float(amount), 2),
+            "cash_balance": round(float(cash_balance), 2),
+            "total_value": round(float(total_value), 2),
             "strategy": strategy,
             "momentum_score": round(momentum_score, 4) if momentum_score is not None else ""
         }])
         self.ledger = pd.concat([self.ledger, new_entry], ignore_index=True)
+        os.makedirs(os.path.dirname(self.ledger_file) or ".", exist_ok=True)
         self.ledger.to_csv(self.ledger_file, index=False)
 
-    def get_last_balance(self):
+    def get_last_balance(self) -> float:
+        """
+        Compute authoritative cash balance by replaying DEPOSIT, BUY, and SELL rows.
+        Ignores PORTFOLIO,VALUE snapshot rows so cash state is never zeroed out.
+        """
         if self.ledger.empty:
-            return 10000.0 # Default fallback
-        # Get the very last cash_balance recorded
-        return self.ledger.iloc[-1]["cash_balance"]
+            return float(self.start_cash)
+        _, cash = compute_cash_and_holdings_from_df(self.ledger, default_cash=self.start_cash)
+        return float(cash)
 
-    def get_holdings(self):
+    def get_holdings(self) -> Dict[str, int]:
         """
-        Returns a dictionary of current holdings {ticker: shares}
+        Returns a dictionary of current holdings {ticker: shares}.
         """
-        holdings = {}
-        # Get unique tickers
-        tickers = self.ledger[self.ledger["ticker"] != "CASH"]["ticker"].unique()
-        
-        for t in tickers:
-            ticker_ledger = self.ledger[self.ledger["ticker"] == t]
-            buy_shares = ticker_ledger[ticker_ledger["action"] == "BUY"]["shares"].sum()
-            sell_shares = ticker_ledger[ticker_ledger["action"] == "SELL"]["shares"].sum()
-            current_shares = buy_shares - sell_shares
-            if current_shares > 0:
-                holdings[t] = current_shares
-                
+        if self.ledger.empty:
+            return {}
+        holdings, _ = compute_cash_and_holdings_from_df(self.ledger, default_cash=self.start_cash)
         return holdings
+
+    def get_peak_portfolio_value(self) -> float:
+        """
+        Return historical high-water mark of portfolio value across ledger history
+        (DEPOSIT initial capital and PORTFOLIO,VALUE rows) for cross-run DrawdownController persistence.
+        """
+        if self.ledger.empty:
+            return float(self.start_cash)
+
+        candidates = []
+        deposits = self.ledger[self.ledger["action"] == "DEPOSIT"]
+        if not deposits.empty:
+            dep_sum = pd.to_numeric(deposits["amount"], errors="coerce").dropna().sum()
+            if dep_sum > 0:
+                candidates.append(float(dep_sum))
+
+        value_rows = self.ledger[
+            (self.ledger["ticker"] == "PORTFOLIO") & (self.ledger["action"] == "VALUE")
+        ]
+        if not value_rows.empty:
+            vals = pd.to_numeric(value_rows["total_value"], errors="coerce").dropna()
+            if not vals.empty:
+                candidates.append(float(vals.max()))
+
+        return max(candidates) if candidates else float(self.start_cash)
+
+    def get_last_trade_date(self) -> Optional[str]:
+        """Return YYYY-MM-DD of the most recent BUY/SELL trade, or None."""
+        if self.ledger.empty:
+            return None
+        trades = self.ledger[
+            (self.ledger["ticker"] != "CASH")
+            & (self.ledger["ticker"] != "PORTFOLIO")
+            & (self.ledger["action"].isin(["BUY", "SELL"]))
+        ]
+        if trades.empty:
+            return None
+        dates = trades["date"].astype(str).str[:10]
+        return str(dates.max())
+
+    def get_last_buy_date(self) -> Optional[str]:
+        """
+        Return YYYY-MM-DD of the most recent BUY trade, or None.
+        Used for monthly rebalance gating so daily stop-loss SELLs never block monthly rebalancing.
+        """
+        if self.ledger.empty:
+            return None
+        buys = self.ledger[
+            (self.ledger["ticker"] != "CASH")
+            & (self.ledger["ticker"] != "PORTFOLIO")
+            & (self.ledger["action"] == "BUY")
+        ]
+        if buys.empty:
+            return None
+        dates = buys["date"].astype(str).str[:10]
+        return str(dates.max())
     
     def get_entry_prices(self) -> Dict[str, float]:
         """
-        Calculate average entry price for each current holding.
-        Uses FIFO-like weighted average across all buys.
+        Calculate weighted average entry price for currently OPEN lots using FIFO accounting.
+        Closed lots are consumed chronologically so re-entering a previously sold ticker
+        uses only the new open lot cost basis.
         
         Returns:
             Dict of {ticker: avg_entry_price}
         """
-        entry_prices = {}
-        holdings = self.get_holdings()
-        
-        for ticker in holdings.keys():
-            ticker_ledger = self.ledger[self.ledger["ticker"] == ticker]
-            buys = ticker_ledger[ticker_ledger["action"] == "BUY"]
-            
-            if buys.empty:
+        if self.ledger.empty:
+            return {}
+
+        lots: Dict[str, deque] = {}
+        ordered = self.ledger.sort_values("date", kind="mergesort")
+
+        for _, row in ordered.iterrows():
+            ticker = str(row.get("ticker", "")).strip()
+            action = str(row.get("action", "")).strip().upper()
+            if ticker in ("CASH", "PORTFOLIO") or action not in ("BUY", "SELL"):
                 continue
-            
-            # Calculate weighted average entry price
-            total_shares = buys["shares"].sum()
-            total_cost = (buys["shares"] * buys["price"]).sum()
-            
+
+            shares = row.get("shares", 0)
+            shares = 0 if pd.isna(shares) else int(shares)
+            price = row.get("price", 0.0)
+            price = 0.0 if pd.isna(price) else float(price)
+            if shares <= 0:
+                continue
+
+            if action == "BUY":
+                lots.setdefault(ticker, deque()).append([shares, price])
+            elif action == "SELL":
+                q = lots.get(ticker)
+                to_sell = shares
+                while q and to_sell > 0:
+                    lot_shares, _ = q[0]
+                    if lot_shares <= to_sell:
+                        to_sell -= lot_shares
+                        q.popleft()
+                    else:
+                        q[0][0] -= to_sell
+                        to_sell = 0
+                if q is not None and not q:
+                    del lots[ticker]
+
+        entry_prices: Dict[str, float] = {}
+        for ticker, q in lots.items():
+            total_shares = sum(s for s, _ in q)
+            total_cost = sum(s * p for s, p in q)
             if total_shares > 0:
                 entry_prices[ticker] = total_cost / total_shares
-        
+
         return entry_prices
     
     def check_stop_losses(
@@ -182,8 +270,6 @@ class Portfolio:
                 
         return cash + holdings_value
 
-        return cash + holdings_value
-
     def get_positions(self) -> Dict[str, Dict]:
         """
         Returns a dictionary of current positions with detailed info.
@@ -203,23 +289,33 @@ class Portfolio:
 
     def has_traded_today(self, ticker, date=None):
         """
-        Checks if a trade for the given ticker has already occurred today.
+        Checks if a trade for the given ticker has already occurred on the given market date.
         """
         if date is None:
-            date = datetime.now().strftime("%Y-%m-%d")
+            date = _default_market_date()
+        date = str(date)[:10]
             
         if self.ledger.empty:
             return False
             
-        # Ensure date column is string for comparison
-        # (It should be, but safety first if pandas inferred objects differently)
         today_trades = self.ledger[
-            (self.ledger["date"].astype(str) == date) & 
-            (self.ledger["ticker"] == ticker)
+            (self.ledger["date"].astype(str).str[:10] == date) & 
+            (self.ledger["ticker"] == ticker) &
+            (self.ledger["action"].isin(["BUY", "SELL"]))
         ]
         return not today_trades.empty
 
-    def record_trade(self, ticker, action, price, shares, strategy="momentum", momentum_score=None):
+    def record_trade(
+        self,
+        ticker,
+        action,
+        price,
+        shares,
+        strategy="momentum",
+        momentum_score=None,
+        trade_date: Optional[str] = None,
+        current_prices: Optional[Dict[str, float]] = None,
+    ):
         """
         Records a trade and updates the ledger.
         
@@ -230,48 +326,57 @@ class Portfolio:
             shares: Number of shares
             strategy: Strategy that generated this trade (default: 'momentum')
             momentum_score: Momentum score if applicable
+            trade_date: Market bar date YYYY-MM-DD (defaults to US Eastern today)
+            current_prices: Optional current market prices for mark-to-market total_value
         """
-        date = datetime.now().strftime("%Y-%m-%d")
+        date = str(trade_date)[:10] if trade_date else _default_market_date()
+        shares = int(shares)
+        if shares <= 0 or pd.isna(price) or price <= 0:
+            return False
         
-        # 🛡️ Safety: Idempotency Check
+        # Safety: Idempotency Check
         if self.has_traded_today(ticker, date):
-            print(f"⚠️  Skipping {ticker}: Already traded today ({date}).")
+            print(f"Skipping {ticker}: Already traded on {date}.")
             return False
 
         current_cash = self.get_last_balance()
-        amount = price * shares
+        holdings = self.get_holdings()
+        amount = round(float(price) * shares, 2)
         
         if action == "BUY":
-            if current_cash < amount:
-                print(f"Insufficient funds to buy {ticker}")
+            if current_cash + 1e-6 < amount:
+                print(f"Insufficient funds to buy {ticker} (need ${amount:.2f}, have ${current_cash:.2f})")
                 return False
-            new_cash = current_cash - amount
+            new_cash = max(0.0, current_cash - amount)
+            new_holdings = dict(holdings)
+            new_holdings[ticker] = new_holdings.get(ticker, 0) + shares
         elif action == "SELL":
-            # Verification already done in logic usually, but double check
+            held = holdings.get(ticker, 0)
+            if shares > held:
+                print(f"Cannot sell {shares} of {ticker}, only hold {held}")
+                return False
             new_cash = current_cash + amount
+            new_holdings = dict(holdings)
+            remaining = held - shares
+            if remaining > 0:
+                new_holdings[ticker] = remaining
+            else:
+                new_holdings.pop(ticker, None)
         else:
             return False
         
-        # Calculate total portfolio value (cash + position values)
-        # Use existing methods to get holdings and entry prices
-        holdings = self.get_holdings()
+        # Calculate mark-to-market portfolio value (fall back to entry prices if current_prices unavailable)
         entry_prices = self.get_entry_prices()
-        
-        # Calculate position value - use entry prices consistently
-        # Don't use current trade price to avoid double-counting on sells
+        price_lookup = dict(entry_prices)
+        if current_prices:
+            price_lookup.update(current_prices)
+        price_lookup[ticker] = float(price)
+
         position_value = sum(
-            holdings[t] * entry_prices.get(t, 0)
-            for t in holdings.keys()
+            qty * price_lookup.get(t, 0.0)
+            for t, qty in new_holdings.items()
         )
-        
-        # Adjust for the current trade
-        if action == "BUY":
-            # Add new position value (not yet in holdings)
-            total_value = new_cash + position_value + (shares * price)
-        else:  # SELL
-            # Remove sold position value (still in holdings until trade completes)
-            sold_value = shares * entry_prices.get(ticker, price)
-            total_value = new_cash + position_value - sold_value
+        total_value = new_cash + position_value
             
         self._add_entry(
             date, ticker, action, price, shares, amount, new_cash, total_value,

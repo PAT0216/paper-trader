@@ -27,18 +27,22 @@ from src.strategies.base import BaseStrategy
 
 # ==================== Strategy Registry ====================
 
-# Import strategies (lazy to avoid circular imports)
+_REGISTERED_STRATEGIES: Dict[str, Type[BaseStrategy]] = {}
+
+
 def _get_strategies() -> Dict[str, Type[BaseStrategy]]:
-    """Lazy load strategy classes."""
+    """Lazy load default strategy classes merged with runtime registrations."""
     from src.strategies.momentum_strategy import MomentumStrategy
     from src.strategies.ml_strategy import MLStrategy
     from src.strategies.lstm_strategy import LSTMStrategy
     
-    return {
+    strategies: Dict[str, Type[BaseStrategy]] = {
         "momentum": MomentumStrategy,
         "ml": MLStrategy,
         "lstm": LSTMStrategy,
     }
+    strategies.update(_REGISTERED_STRATEGIES)
+    return strategies
 
 
 def get_strategy(name: str, **kwargs) -> BaseStrategy:
@@ -46,7 +50,7 @@ def get_strategy(name: str, **kwargs) -> BaseStrategy:
     Factory function to get strategy instance by name.
     
     Args:
-        name: Strategy identifier (e.g., 'momentum', 'ml')
+        name: Strategy identifier (e.g., 'momentum', 'ml', 'lstm')
         **kwargs: Additional arguments passed to strategy constructor
         
     Returns:
@@ -76,9 +80,7 @@ def list_strategies() -> List[str]:
 
 def register_strategy(name: str, cls: Type[BaseStrategy]) -> None:
     """
-    Register a new strategy at runtime.
-    
-    Note: For permanent registration, add to _get_strategies().
+    Register a new strategy at runtime (persists across get_strategy/list_strategies calls).
     
     Args:
         name: Strategy identifier
@@ -90,9 +92,7 @@ def register_strategy(name: str, cls: Type[BaseStrategy]) -> None:
     if not issubclass(cls, BaseStrategy):
         raise TypeError(f"{cls.__name__} must inherit from BaseStrategy")
     
-    # Add to registry (this modifies the cached dict)
-    strategies = _get_strategies()
-    strategies[name] = cls
+    _REGISTERED_STRATEGIES[name] = cls
 
 
 # Convenience export for argparse

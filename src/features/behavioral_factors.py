@@ -12,7 +12,7 @@ Groups:
 
 import pandas as pd
 import numpy as np
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 
 def compute_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
@@ -88,6 +88,10 @@ def compute_alpha_factors(df: pd.DataFrame) -> pd.DataFrame:
     
     factors = pd.DataFrame(index=df.index)
     
+    # Helper for causal rolling percentile rank (strictly past data only, no look-ahead)
+    def _causal_pct_rank(series: pd.Series, window: int = 252, min_periods: int = 20) -> pd.Series:
+        return series.rolling(window=window, min_periods=min_periods).rank(pct=True)
+
     # Helper for price range
     price_range = df['High'] - df['Low'] + 0.001
     
@@ -99,24 +103,24 @@ def compute_alpha_factors(df: pd.DataFrame) -> pd.DataFrame:
     # 2. Kline body strength
     factors['alpha_kline_body_strength'] = (df['Close'] - df['Open']) / price_range
     
-    # 3. MACD × RSI product
+    # 3. MACD x RSI product
     factors['alpha_macd_rsi_product'] = df['macd_diff'] * df['rsi_14']
     
-    # 4. RSI × VWAP deviation rank
+    # 4. RSI x VWAP deviation rank (causal rolling rank)
     vwap_dev = (df['Close'] - df['vwap']).abs()
-    factors['alpha_rsi_times_vwapdev_rank'] = df['rsi_14'] * vwap_dev.rank(pct=True)
+    factors['alpha_rsi_times_vwapdev_rank'] = df['rsi_14'] * _causal_pct_rank(vwap_dev)
     
-    # 5. Volume spike × body strength
+    # 5. Volume spike x body strength
     vol_spike = df['Volume'] / (df['ma5_volume'] + 1)
     factors['alpha_volspike_times_body'] = vol_spike * factors['alpha_kline_body_strength']
     
-    # 6. MA200 diff × RSI
+    # 6. MA200 diff x RSI
     ma200_diff = df['ma200'] - df['Close']
-    factors['alpha_ma200diff_times_rsi'] = ma200_diff.rank(pct=True) * df['rsi_14']
+    factors['alpha_ma200diff_times_rsi'] = _causal_pct_rank(ma200_diff) * df['rsi_14']
     
-    # 7. Short diff × MACD
-    short_diff_5 = (df['Close'] - df['ma5']).rank(pct=True)
-    short_diff_20 = (df['Close'] - df['ma20']).rank(pct=True)
+    # 7. Short diff x MACD
+    short_diff_5 = _causal_pct_rank(df['Close'] - df['ma5'])
+    short_diff_20 = _causal_pct_rank(df['Close'] - df['ma20'])
     factors['alpha_shortdiff_times_macd'] = short_diff_5 * short_diff_20 * df['macd_diff']
     
     # 8. Median deviation × RSI
@@ -145,7 +149,7 @@ def compute_alpha_factors(df: pd.DataFrame) -> pd.DataFrame:
     factors['alpha_volume_spike_ratio'] = df['Volume'] / (df['ma5_volume'] + 1)
     
     # 14. Close-VWAP diff rank
-    factors['alpha_close_vwap_diff_rank'] = (df['Close'] - df['vwap']).rank(pct=True)
+    factors['alpha_close_vwap_diff_rank'] = _causal_pct_rank(df['Close'] - df['vwap'])
     
     # 15. Close near low
     factors['alpha_close_near_low'] = (df['High'] - df['Close']) / price_range
@@ -153,7 +157,7 @@ def compute_alpha_factors(df: pd.DataFrame) -> pd.DataFrame:
     # 16. Short MA diff rank product
     factors['alpha_short_ma_diff_rank_mul'] = short_diff_5 * short_diff_20
     
-    # 17. Volume × MACD
+    # 17. Volume x MACD
     factors['alpha_volume_times_macd'] = df['Volume'] * df['macd_diff']
     
     # 18. MACD per volume
@@ -161,13 +165,13 @@ def compute_alpha_factors(df: pd.DataFrame) -> pd.DataFrame:
     
     # 19. Close range high rank
     close_range = (df['Close'] - df['Low']) / price_range
-    factors['alpha_close_range_high_rank'] = close_range.rank(pct=True)
+    factors['alpha_close_range_high_rank'] = _causal_pct_rank(close_range)
     
-    # 20. Volatility × RSI
+    # 20. Volatility x RSI
     factors['alpha_volatility_times_rsi'] = df['volatility_10d'] * df['rsi_14']
     
     # 21. VWAP dev over MACD
-    factors['alpha_vwapdev_over_macd'] = (df['Close'] - df['vwap']).rank(pct=True) / (df['macd_diff'].abs() + 1e-6)
+    factors['alpha_vwapdev_over_macd'] = _causal_pct_rank(df['Close'] - df['vwap']) / (df['macd_diff'].abs() + 1e-6)
     
     # ========== Group 3: Oversold Reversals (12 factors) ==========
     
@@ -176,19 +180,19 @@ def compute_alpha_factors(df: pd.DataFrame) -> pd.DataFrame:
     
     # 23. Momentum 5d negative rank
     momentum_5d = df['Close'] - df['Close'].shift(5)
-    factors['alpha_momentum_5d_min_rank'] = -1 * momentum_5d.rank(pct=True)
+    factors['alpha_momentum_5d_min_rank'] = -1 * _causal_pct_rank(momentum_5d)
     
     # 24. MA200 - Close rank
-    factors['alpha_ma200_close_diff_rank'] = (df['ma200'] - df['Close']).rank(pct=True)
+    factors['alpha_ma200_close_diff_rank'] = _causal_pct_rank(df['ma200'] - df['Close'])
     
     # 25. Volatility negative rank
-    factors['alpha_volatility_10d_rank_neg'] = -1 * df['volatility_10d'].rank(pct=True)
+    factors['alpha_volatility_10d_rank_neg'] = -1 * _causal_pct_rank(df['volatility_10d'])
     
-    # 26. Reverse RSI × low dev
+    # 26. Reverse RSI x low dev
     factors['alpha_rev_rsi_times_lowdev'] = (100 - df['rsi_14']) * low_dev
     
-    # 27. Vol rank × reverse RSI
-    vol_rank = df['volatility_10d'].rank(pct=True)
+    # 27. Vol rank x reverse RSI
+    vol_rank = _causal_pct_rank(df['volatility_10d'])
     factors['alpha_volrank_times_revrsi'] = -1 * vol_rank * (100 - df['rsi_14'])
     
     # 28. RSI vs 50
@@ -196,7 +200,7 @@ def compute_alpha_factors(df: pd.DataFrame) -> pd.DataFrame:
     
     # 29. RSI bounce rank
     bounce_signal = (rsi_rising & rsi_oversold).astype(int) * (df['rsi_14'] - 50)
-    factors['alpha_rsi_bounce_rank'] = bounce_signal.rank(pct=True)
+    factors['alpha_rsi_bounce_rank'] = _causal_pct_rank(bounce_signal)
     
     # 30. MACD cross
     macd_positive = df['macd_diff'] > 0
@@ -219,14 +223,14 @@ def compute_alpha_factors(df: pd.DataFrame) -> pd.DataFrame:
     # 34. Close median deviation ratio
     factors['alpha_close_median_dev_ratio'] = median_dev
     
-    # 35. MACD rank × RSI
-    factors['alpha_macd_rank_times_rsi'] = df['macd_diff'].rank(pct=True) * df['rsi_14']
+    # 35. MACD rank x RSI
+    factors['alpha_macd_rank_times_rsi'] = _causal_pct_rank(df['macd_diff']) * df['rsi_14']
     
-    # 36. MACD rank × price
-    factors['alpha_macd_rank_times_price'] = df['macd_diff'].rank(pct=True) * df['Close']
+    # 36. MACD rank x price
+    factors['alpha_macd_rank_times_price'] = _causal_pct_rank(df['macd_diff']) * df['Close']
     
-    # 37. RSI rank × close
-    factors['alpha_rsi_rank_times_close'] = df['rsi_14'].rank(pct=True) * df['Close']
+    # 37. RSI rank x close
+    factors['alpha_rsi_rank_times_close'] = _causal_pct_rank(df['rsi_14']) * df['Close']
     
     # 38. RSI rise velocity
     factors['alpha_rsi_rise_velocity'] = df['rsi_14'] - df['rsi_14'].shift(3)
@@ -285,31 +289,32 @@ def prepare_training_data(data_dict: Dict[str, pd.DataFrame],
             continue
         
         try:
-            # Compute factors
-            factors = compute_alpha_factors(df)
+            # Work on a copy so caller DataFrames are never mutated
+            df_local = df.copy()
+            if isinstance(df_local.columns, pd.MultiIndex):
+                df_local.columns = df_local.columns.get_level_values(0)
+
+            # Compute factors (causal only)
+            factors = compute_alpha_factors(df_local)
             
-            # Handle MultiIndex
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
+            # Compute forward returns on contiguous series
+            forward_ret = df_local['Close'].shift(-forward_days) / df_local['Close'] - 1
             
-            # Compute forward returns
-            forward_ret = df['Close'].shift(-forward_days) / df['Close'] - 1
+            # Create classification label (1 = up, 0 = down), preserving NaN until dropna
+            clf_label = np.where(forward_ret.notna(), (forward_ret > 0).astype(float), np.nan)
             
-            # Create classification label (1 = up, 0 = down)
-            clf_label = (forward_ret > 0).astype(int)
-            
-            # Merge and drop NaN
+            # Merge and drop NaN/inf
             combined = factors.copy()
             combined['y_reg'] = forward_ret
             combined['y_clf'] = clf_label
-            combined = combined.dropna()
+            combined = combined.replace([np.inf, -np.inf], np.nan).dropna()
             
             if len(combined) < 50:
                 continue
             
             X = combined[ALPHA_FACTOR_NAMES].values
             y_reg = combined['y_reg'].values
-            y_clf = combined['y_clf'].values
+            y_clf = combined['y_clf'].values.astype(int)
             
             # Clip extreme returns
             y_reg = np.clip(y_reg, -0.30, 0.30)
@@ -330,14 +335,36 @@ def prepare_training_data(data_dict: Dict[str, pd.DataFrame],
     X = np.vstack(all_X)
     y_reg = np.concatenate(all_y_reg)
     y_clf = np.concatenate(all_y_clf)
+
+    # Sort combined panel chronologically by date so temporal splits never leak across tickers
+    order = np.argsort(np.asarray(all_dates, dtype='datetime64[ns]'), kind='mergesort')
+    X = X[order]
+    y_reg = y_reg[order]
+    y_clf = y_clf[order]
+    all_dates = [all_dates[i] for i in order]
+    all_tickers = [all_tickers[i] for i in order]
     
     return X, y_reg, y_clf, all_dates, all_tickers
 
 
-def normalize_features_zscore(X: np.ndarray) -> np.ndarray:
-    """Z-score normalize features (per-column)."""
-    mean = np.nanmean(X, axis=0, keepdims=True)
-    std = np.nanstd(X, axis=0, keepdims=True) + 1e-8
+def fit_zscore_scaler(X_train: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Fit per-column mean and std strictly on training data."""
+    mean = np.nanmean(X_train, axis=0, keepdims=True)
+    std = np.nanstd(X_train, axis=0, keepdims=True) + 1e-8
+    return mean, std
+
+
+def normalize_features_zscore(
+    X: np.ndarray,
+    mean: Optional[np.ndarray] = None,
+    std: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """
+    Z-score normalize features (per-column).
+    Pass mean/std fitted on training data only when transforming validation/test sets.
+    """
+    if mean is None or std is None:
+        mean, std = fit_zscore_scaler(X)
     return (X - mean) / std
 
 

@@ -19,7 +19,9 @@ from datetime import datetime
 import json
 import sqlite3
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO_ROOT)
+from src.trading.ledger_utils import compute_cash_and_holdings_from_df
 
 st.set_page_config(
     page_title="Paper Trader AI",
@@ -283,109 +285,95 @@ st.markdown("""
 
 
 # ============ DATA LOADING ============
+def _repo_path(rel_path: str) -> str:
+    return os.path.join(REPO_ROOT, rel_path)
+
+
 def load_portfolio_data(portfolio_id: str) -> pd.DataFrame:
-    """Load ledger data for a portfolio."""
+    """Load ledger data for a portfolio, anchored to repo root."""
     if portfolio_id == "default":
-        path = "ledger.csv"
+        rel_path = "data/ledgers/ledger.csv"
     else:
-        path = f"data/ledgers/ledger_{portfolio_id}.csv"
-    
-    for base in ["", "../", "../../"]:
-        full_path = base + path
-        if os.path.exists(full_path):
-            df = pd.read_csv(full_path)
-            if 'date' in df.columns:
-                df['date'] = pd.to_datetime(df['date'])
-            return df
-    
+        rel_path = f"data/ledgers/ledger_{portfolio_id}.csv"
+
+    full_path = _repo_path(rel_path)
+    if os.path.exists(full_path):
+        df = pd.read_csv(full_path)
+        if 'date' in df.columns:
+            df['date'] = pd.to_datetime(df['date'], errors='coerce')
+        return df
     return pd.DataFrame()
 
 
-def load_backtest_results() -> dict:
-    """Load backtest metrics if available."""
-    for base in ["", "../", "../../"]:
-        path = base + "results/backtest_metrics.json"
-        if os.path.exists(path):
-            with open(path, 'r') as f:
-                return json.load(f)
-    return {}
-
-
 def load_portfolio_snapshot() -> dict:
-    """Load current portfolio snapshot for live values."""
-    for base in ["", "../", "../../"]:
-        path = base + "data/portfolio_snapshot.json"
-        if os.path.exists(path):
-            with open(path, 'r') as f:
-                return json.load(f)
+    """Load current portfolio snapshot for benchmark / price_date metadata."""
+    path = _repo_path("data/portfolio_snapshot.json")
+    if os.path.exists(path):
+        with open(path, 'r') as f:
+            return json.load(f)
     return {}
 
 
 def load_spy_benchmark() -> pd.DataFrame:
     """Load SPY benchmark price history from JSON file."""
-    for base in ["", "../", "../../"]:
-        path = base + "data/spy_benchmark.json"
-        if os.path.exists(path):
-            with open(path, 'r') as f:
-                data = json.load(f)
-                if 'portfolio_history' in data:
-                    df = pd.DataFrame(data['portfolio_history'], columns=['date', 'value'])
-                    df['date'] = pd.to_datetime(df['date'])
-                    return df
+    path = _repo_path("data/spy_benchmark.json")
+    if os.path.exists(path):
+        with open(path, 'r') as f:
+            data = json.load(f)
+            if 'portfolio_history' in data:
+                df = pd.DataFrame(data['portfolio_history'], columns=['date', 'value'])
+                df['date'] = pd.to_datetime(df['date'], errors='coerce')
+                return df.dropna(subset=['date', 'value']).sort_values('date').drop_duplicates(subset=['date'], keep='last')
     return pd.DataFrame()
 
 
 def get_portfolio_value(df: pd.DataFrame) -> float:
-    """Get latest portfolio value from VALUE entries (stocks + cash)."""
+    """Get latest portfolio value from chronologically sorted PORTFOLIO,VALUE entries."""
     if df.empty:
-        return 0
-    # Use VALUE entries which contain correct portfolio value (stocks + cash)
-    if 'action' in df.columns:
-        value_rows = df[df['action'] == 'VALUE']
+        return 0.0
+    if 'action' in df.columns and 'ticker' in df.columns:
+        value_rows = df[(df['ticker'] == 'PORTFOLIO') & (df['action'] == 'VALUE')].copy()
         if not value_rows.empty:
-            return value_rows.iloc[-1]['total_value']
-    # Fallback to last row if no VALUE entries
-    return df.iloc[-1]['total_value']
-
+            value_rows = value_rows.sort_values('date', kind='mergesort')
+            return float(value_rows.iloc[-1]['total_value'])
+    ordered = df.sort_values('date', kind='mergesort') if 'date' in df.columns else df
+    return float(ordered.iloc[-1]['total_value'])
 
 
 def get_holdings(df: pd.DataFrame) -> pd.DataFrame:
+    """Compute authoritative open holdings from transaction replay."""
     if df.empty:
         return pd.DataFrame()
-    
-    holdings = {}
-    for _, row in df.iterrows():
-        if row['ticker'] == 'CASH':
-            continue
-        ticker = row['ticker']
-        if row['action'] == 'BUY':
-            holdings[ticker] = holdings.get(ticker, 0) + row['shares']
-        elif row['action'] == 'SELL':
-            holdings[ticker] = holdings.get(ticker, 0) - row['shares']
-    
+    holdings, _ = compute_cash_and_holdings_from_df(df)
     return pd.DataFrame([
         {'Ticker': k, 'Shares': int(v)}
-        for k, v in holdings.items() if v > 0
+        for k, v in sorted(holdings.items()) if v > 0
     ])
 
 
+def get_cash_balance(df: pd.DataFrame) -> float:
+    """Compute authoritative cash balance from transaction replay."""
+    if df.empty:
+        return 0.0
+    _, cash = compute_cash_and_holdings_from_df(df)
+    return float(cash)
+
+
 def get_portfolio_history(df: pd.DataFrame) -> pd.DataFrame:
-    """Get portfolio value over time - prefer PORTFOLIO VALUE rows."""
+    """Get chronological portfolio value history from PORTFOLIO,VALUE rows."""
     if df.empty or 'date' not in df.columns:
         return pd.DataFrame()
-    
-    # Prefer PORTFOLIO VALUE rows (end-of-day snapshots) if they exist
-    if 'action' in df.columns:
-        value_rows = df[df['action'] == 'VALUE']
+
+    if 'action' in df.columns and 'ticker' in df.columns:
+        value_rows = df[(df['ticker'] == 'PORTFOLIO') & (df['action'] == 'VALUE')].copy()
         if not value_rows.empty:
-            history = value_rows.groupby('date').last().reset_index()[['date', 'total_value']]
-            history = history.sort_values('date').reset_index(drop=True)
-            return history
-    
-    # Fallback: use last entry per date, sorted
-    history = df.groupby('date').last().reset_index()[['date', 'total_value']]
-    history = history.sort_values('date').reset_index(drop=True)
-    return history
+            value_rows = value_rows.sort_values('date', kind='mergesort')
+            history = value_rows.groupby('date', as_index=False).last()[['date', 'total_value']]
+            return history.sort_values('date').reset_index(drop=True)
+
+    ordered = df.sort_values('date', kind='mergesort')
+    history = ordered.groupby('date', as_index=False).last()[['date', 'total_value']]
+    return history.sort_values('date').reset_index(drop=True)
 
 
 def get_ledger_date_range(dfs: dict[str, pd.DataFrame]):
@@ -456,11 +444,33 @@ with st.sidebar:
         </div>
     """, unsafe_allow_html=True)
     
-    st.markdown("""
+    _snap_sidebar = load_portfolio_snapshot()
+    _price_dt_str = _snap_sidebar.get('price_date', '')
+    _badge_text = "Unknown"
+    _badge_color = "#71717a"
+    _badge_bg = "rgba(113, 113, 122, 0.12)"
+    _badge_border = "rgba(113, 113, 122, 0.3)"
+    if _price_dt_str:
+        try:
+            _age_days = (datetime.utcnow().date() - pd.to_datetime(_price_dt_str).date()).days
+            if _age_days <= 4:
+                _badge_text = "Live"
+                _badge_color = "#22c55e"
+                _badge_bg = "rgba(22, 163, 74, 0.1)"
+                _badge_border = "rgba(22, 163, 74, 0.25)"
+            else:
+                _badge_text = f"Stale ({_age_days}d)"
+                _badge_color = "#f59e0b"
+                _badge_bg = "rgba(245, 158, 11, 0.12)"
+                _badge_border = "rgba(245, 158, 11, 0.3)"
+        except Exception:
+            pass
+
+    st.markdown(f"""
         <div style="margin-bottom: 24px;">
-            <span class="status-badge">
-                <span class="status-pulse"></span>
-                Live
+            <span class="status-badge" style="color: {_badge_color}; background: {_badge_bg}; border-color: {_badge_border};">
+                <span class="status-pulse" style="background: {_badge_color}; box-shadow: 0 0 8px {_badge_color};"></span>
+                {_badge_text}
             </span>
         </div>
     """, unsafe_allow_html=True)
@@ -529,16 +539,23 @@ with st.sidebar:
 
 
 # ============ MAIN CONTENT ============
-# Header - minimal
-if LAST_DATA_UPDATE:
+# Header - truthful data date (never fall back to wall-clock datetime.now())
+_header_snapshot = load_portfolio_snapshot()
+_header_price_date = _header_snapshot.get('price_date', '')
+if _header_price_date:
+    try:
+        _updated_str = pd.to_datetime(_header_price_date).strftime('%b %d, %Y')
+    except Exception:
+        _updated_str = str(_header_price_date)
+elif LAST_DATA_UPDATE:
     from datetime import datetime as _dt
     try:
         _data_ts = _dt.fromisoformat(LAST_DATA_UPDATE.replace('Z', '+00:00'))
         _updated_str = _data_ts.strftime('%b %d, %Y')
     except Exception:
-        _updated_str = datetime.now().strftime('%b %d, %Y')
+        _updated_str = "Unknown"
 else:
-    _updated_str = datetime.now().strftime('%b %d, %Y')
+    _updated_str = "Unknown"
 
 st.markdown(f"""
     <div style="margin-bottom: 32px;">
@@ -716,22 +733,21 @@ if spy_chart_data is None or spy_chart_data.empty:
     spy_chart_data = load_spy_benchmark()
 
 if spy_chart_data is not None and not spy_chart_data.empty:
-    # Align SPY data to portfolio dates so hover shows SPY on all dates
+    # Align SPY data to plotted portfolio VALUE dates (no .bfill() lookahead distortion)
     if all_portfolio_dates:
         spy_chart_data = spy_chart_data.copy()
         spy_chart_data['date'] = pd.to_datetime(spy_chart_data['date'])
-        spy_chart_data = spy_chart_data.set_index('date').sort_index()
+        spy_chart_data = spy_chart_data.drop_duplicates(subset=['date'], keep='last').set_index('date').sort_index()
         
-        # Create date range covering all portfolio dates
-        all_dates = pd.to_datetime(list(all_portfolio_dates))
-        date_range = pd.date_range(start=all_dates.min(), end=all_dates.max(), freq='D')
+        all_dates = pd.to_datetime(sorted(list(all_portfolio_dates)))
+        start_plot_date = all_dates.min()
+        date_range = pd.date_range(start=min(start_plot_date, spy_chart_data.index.min()), end=all_dates.max(), freq='D')
         
-        # Reindex and forward-fill to cover all dates
-        spy_chart_data = spy_chart_data.reindex(date_range).ffill().bfill()
-        spy_chart_data = spy_chart_data.reset_index().rename(columns={'index': 'date'})
-        
-        # Filter to only portfolio dates
-        spy_chart_data = spy_chart_data[spy_chart_data['date'].isin(all_dates)]
+        # Forward-fill only (past prices carried forward over weekends/holidays, never backward-filled)
+        spy_chart_data = spy_chart_data.reindex(date_range).ffill()
+        spy_chart_data = spy_chart_data.loc[spy_chart_data.index.isin(all_dates)].dropna().reset_index().rename(columns={'index': 'date'})
+        if not spy_chart_data.empty and spy_chart_data['value'].iloc[0] > 0:
+            spy_chart_data['value'] = (spy_chart_data['value'] / spy_chart_data['value'].iloc[0]) * 10000.0
     
     fig.add_trace(go.Scatter(
         x=spy_chart_data['date'],
@@ -787,34 +803,41 @@ st.plotly_chart(fig, use_container_width=True, config={'displayModeBar': False})
 # ============ DETAILED METRICS ============
 st.markdown('<div class="section-title">Metrics</div>', unsafe_allow_html=True)
 
-# Create comparison table
+# Create comparison table using unified date-sorted ledger source of truth
 comparison_data = []
 for pid, df in data.items():
-    # Use snapshot values if available
-    if pid in snapshot_portfolios:
-        value = snapshot_portfolios[pid]['value']
-        pnl_pct = snapshot_portfolios[pid]['return_pct']
-        holdings_count = snapshot_portfolios[pid].get('positions', 0)
+    value = get_portfolio_value(df)
+    start = df[df['action'] == 'DEPOSIT']['amount'].sum() or 10000.0
+    pnl_pct = ((value / start) - 1) * 100
+    holdings_df = get_holdings(df)
+    holdings_count = len(holdings_df)
+    cash_bal = get_cash_balance(df)
+    invested_pct = max(0.0, (1.0 - (cash_bal / value)) * 100) if value > 0 else 0.0
+
+    hist = get_portfolio_history(df)
+    if not hist.empty and len(hist) > 1:
+        peak = hist['total_value'].cummax()
+        max_dd_pct = float(((hist['total_value'] - peak) / peak).min() * 100)
     else:
-        value = get_portfolio_value(df)
-        start = df[df['action'] == 'DEPOSIT']['amount'].sum() or 10000
-        pnl_pct = ((value / start) - 1) * 100
-        holdings_count = len(get_holdings(df))
+        max_dd_pct = 0.0
     
-    # Filter out PORTFOLIO VALUE rows for trade counts
-    actual_trades = df[(df['ticker'] != 'CASH') & (df['action'] != 'VALUE')]
+    # Filter out CASH and PORTFOLIO VALUE rows for trade counts
+    actual_trades = df[(df['ticker'] != 'CASH') & (df['ticker'] != 'PORTFOLIO') & (df['action'].isin(['BUY', 'SELL']))].sort_values('date', kind='mergesort')
     trades = len(actual_trades)
-    buys = len(df[df['action'] == 'BUY'])
-    sells = len(df[df['action'] == 'SELL'])
+    buys = len(actual_trades[actual_trades['action'] == 'BUY'])
+    sells = len(actual_trades[actual_trades['action'] == 'SELL'])
+    last_trade_str = actual_trades['date'].iloc[-1].strftime('%Y-%m-%d') if not actual_trades.empty else "None"
     
     comparison_data.append({
         'Strategy': pid.upper(),
         'Current Value': f"${value:,.0f}",
         'Total Return': f"{pnl_pct:+.2f}%",
+        'Max Drawdown': f"{max_dd_pct:.1f}%",
+        'Cash': f"${cash_bal:,.0f}",
+        'Invested': f"{invested_pct:.0f}%",
+        'Holdings': holdings_count,
         'Total Trades': trades,
-        'Buys': buys,
-        'Sells': sells,
-        'Holdings': holdings_count
+        'Last Trade': last_trade_str,
     })
 
 df_comparison = pd.DataFrame(comparison_data)
@@ -825,11 +848,15 @@ st.dataframe(
     use_container_width=True,
     hide_index=True,
     column_config={
-        "Strategy": st.column_config.TextColumn("Strategy", width="medium"),
-        "Current Value": st.column_config.TextColumn("Value", width="medium"),
+        "Strategy": st.column_config.TextColumn("Strategy", width="small"),
+        "Current Value": st.column_config.TextColumn("Value", width="small"),
         "Total Return": st.column_config.TextColumn("Return", width="small"),
+        "Max Drawdown": st.column_config.TextColumn("Max DD", width="small"),
+        "Cash": st.column_config.TextColumn("Cash", width="small"),
+        "Invested": st.column_config.TextColumn("Invested", width="small"),
+        "Holdings": st.column_config.NumberColumn("Positions", width="small"),
         "Total Trades": st.column_config.NumberColumn("Trades", width="small"),
-        "Holdings": st.column_config.NumberColumn("Positions", width="small")
+        "Last Trade": st.column_config.TextColumn("Last Trade", width="small"),
     }
 )
 
@@ -844,21 +871,11 @@ with tab1:
             strategy_name = "Momentum" if pid == "momentum" else "XGBoost" if pid == "ml" else "LSTM"
             st.markdown(f"**{strategy_name}**")
             
-            # First try to get holdings from ledger
+            # Ledger is the single source of truth (never resurrect closed positions from stale snapshot)
             holdings = get_holdings(df)
             
-            # Fallback to snapshot if ledger has no trades
-            if holdings.empty and snapshot and 'portfolios' in snapshot:
-                if pid in snapshot['portfolios'] and 'holdings' in snapshot['portfolios'][pid]:
-                    snap_holdings = snapshot['portfolios'][pid]['holdings']
-                    if snap_holdings:
-                        holdings = pd.DataFrame([
-                            {'Ticker': k, 'Shares': int(v)}
-                            for k, v in snap_holdings.items()
-                        ])
-            
             if holdings.empty:
-                st.markdown("<p style='color: #52525b; font-size: 0.85rem;'>No positions</p>", unsafe_allow_html=True)
+                st.markdown("<p style='color: #52525b; font-size: 0.85rem;'>No positions (100% cash)</p>", unsafe_allow_html=True)
             else:
                 st.dataframe(
                     holdings,
@@ -884,8 +901,12 @@ with tab2:
         selected = list(data.keys())[0]
     
     if selected:
-        # Filter out CASH and PORTFOLIO VALUE rows - only show actual trades
-        actual_trades = data[selected][(data[selected]['ticker'] != 'CASH') & (data[selected]['action'] != 'VALUE')]
+        # Filter out CASH and PORTFOLIO VALUE rows and sort chronologically
+        actual_trades = data[selected][
+            (data[selected]['ticker'] != 'CASH')
+            & (data[selected]['ticker'] != 'PORTFOLIO')
+            & (data[selected]['action'].isin(['BUY', 'SELL']))
+        ].sort_values('date', kind='mergesort')
         trades_df = actual_trades.tail(15)
         if trades_df.empty:
             st.markdown("<p style='color: #52525b; font-size: 0.85rem;'>No trades yet</p>", unsafe_allow_html=True)

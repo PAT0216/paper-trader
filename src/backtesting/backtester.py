@@ -173,34 +173,35 @@ class BacktestPortfolio:
         Returns:
             BacktestTrade if executed, None if rejected
         """
-        if shares <= 0:
+        shares = int(shares)
+        if shares <= 0 or pd.isna(price) or price <= 0:
             return None
-        
-        # Calculate execution price with costs
-        execution_price, cost = self.cost_tracker.record_trade(
-            date, ticker, action, int(shares), price, avg_daily_volume
-        )
-        
-        trade = BacktestTrade(
-            date=date,
-            ticker=ticker,
-            action=action,
-            shares=shares,
-            price=price,
-            execution_price=execution_price,
-            cost=cost
-        )
-        
+
         if action == 'BUY':
-            trade_value = shares * execution_price
-            
-            if self.cash < trade_value:
+            # Preview execution price and validate cash BEFORE recording costs
+            preview_exec_price, _ = self.cost_tracker.cost_model.calculate_execution_price(
+                action, price, shares, avg_daily_volume
+            )
+            if self.cash < shares * preview_exec_price:
                 return None  # Insufficient cash
-            
+
+            execution_price, cost = self.cost_tracker.record_trade(
+                date, ticker, action, shares, price, avg_daily_volume
+            )
+            trade_value = shares * execution_price
             self.cash -= trade_value
+
+            trade = BacktestTrade(
+                date=date,
+                ticker=ticker,
+                action=action,
+                shares=shares,
+                price=price,
+                execution_price=execution_price,
+                cost=cost
+            )
             
             if ticker in self.positions:
-                # Average into position
                 old_pos = self.positions[ticker]
                 total_shares = old_pos.shares + shares
                 avg_cost = (
@@ -226,16 +227,27 @@ class BacktestPortfolio:
                 return None  # No position to sell
             
             position = self.positions[ticker]
-            
-            if shares > position.shares:
-                shares = position.shares  # Sell what we have
-            
+            shares = min(shares, int(position.shares))
+            if shares <= 0:
+                return None
+
+            execution_price, cost = self.cost_tracker.record_trade(
+                date, ticker, action, shares, price, avg_daily_volume
+            )
             trade_value = shares * execution_price
             self.cash += trade_value
-            
-            # Calculate realized P&L
-            trade.pnl = (execution_price - position.avg_cost) * shares - cost
-            trade.holding_days = (date - position.entry_date).days
+
+            trade = BacktestTrade(
+                date=date,
+                ticker=ticker,
+                action=action,
+                shares=shares,
+                price=price,
+                execution_price=execution_price,
+                cost=cost,
+                pnl=(execution_price - position.avg_cost) * shares - cost,
+                holding_days=(date - position.entry_date).days,
+            )
             
             # Update position
             remaining = position.shares - shares
@@ -248,6 +260,8 @@ class BacktestPortfolio:
                     avg_cost=position.avg_cost,
                     entry_date=position.entry_date
                 )
+        else:
+            return None
         
         self.trades.append(trade)
         return trade
@@ -380,14 +394,18 @@ class Backtester:
         
         # Determine rebalance dates
         rebalance_dates = self._get_rebalance_dates(trading_dates)
+        last_known_prices: Dict[str, float] = {}
         
         # Main simulation loop
         for i, date in enumerate(trading_dates):
-            # Get current prices
-            current_prices = {}
+            # Get current prices, carrying forward last known price on missing bars
+            current_prices = dict(last_known_prices)
             for ticker, df in data_dict.items():
                 if date in df.index:
-                    current_prices[ticker] = df.loc[date, 'Close']
+                    px = float(df.loc[date, 'Close'])
+                    if pd.notna(px) and px > 0:
+                        current_prices[ticker] = px
+                        last_known_prices[ticker] = px
             
             # Record portfolio value
             portfolio_value = portfolio.get_total_value(current_prices)
@@ -397,121 +415,125 @@ class Backtester:
             if benchmark_prices is not None and date in benchmark_prices.index:
                 benchmark_values.append(benchmark_prices.loc[date])
             
-            # Check if rebalance day
-            if date not in rebalance_dates:
-                continue
-            
-            # ==================== PHASE 7: STOP-LOSS CHECK ====================
-            if self.config.use_stop_loss:
-                stop_losses_triggered = []
-                for ticker, position in list(portfolio.positions.items()):
-                    current_price = current_prices.get(ticker)
-                    if current_price is None:
-                        continue
-                    
-                    loss_pct = (current_price - position.avg_cost) / position.avg_cost
-                    if loss_pct < -self.config.stop_loss_pct:
-                        stop_losses_triggered.append((ticker, current_price, position))
-                
-                # Execute stop-loss sells
-                for ticker, price, position in stop_losses_triggered:
-                    trade = portfolio.execute_trade(
-                        date=date,
-                        ticker=ticker,
-                        action='SELL',
-                        shares=position.shares,
-                        price=price
-                    )
-                    if trade:
-                        available_cash = portfolio.cash - self.config.min_cash_buffer
-            # ==================== END STOP-LOSS ====================
-            
-            # ==================== PHASE 7: DRAWDOWN CHECK ====================
-            position_multiplier = 1.0
-            if self.drawdown_controller:
-                self.drawdown_controller.update(portfolio_value)
-                position_multiplier = self.drawdown_controller.get_position_multiplier()
-                
-                # Emergency liquidation
-                if self.drawdown_controller.should_liquidate():
-                    for ticker, position in list(portfolio.positions.items()):
-                        price = current_prices.get(ticker)
-                        if price:
-                            portfolio.execute_trade(
-                                date=date,
-                                ticker=ticker,
-                                action='SELL',
-                                shares=position.shares // 2,  # Sell 50%
-                                price=price
-                            )
-            # ==================== END DRAWDOWN ====================
-            
-            # Generate signals for each ticker
-            # NOTE: Signal is generated based on data up to current bar's Close
-            # But execution will happen at NEXT bar's Open (see below)
-            signals = {}
-            expected_returns = {}  # Track expected returns for priority ranking
-            
-            for ticker, df in data_dict.items():
-                if date not in df.index:
-                    continue
-                
-                # Get data up to current date (no look-ahead in features)
-                df_to_date = df.loc[:date]
-                
-                if len(df_to_date) < 50:  # Need enough data for indicators
-                    continue
-                
-                # Generate signal
-                portfolio_state = {
-                    'holdings': portfolio.get_holdings(),
-                    'cash': portfolio.cash,
-                    'total_value': portfolio_value,
-                    'prices': current_prices
-                }
-                
-                try:
-                    result = signal_generator(ticker, df_to_date, portfolio_state)
-                    # Support both old (signal only) and new (signal, expected_return) interface
-                    if isinstance(result, tuple):
-                        signal, exp_ret = result
-                    else:
-                        signal = result
-                        exp_ret = 0.0  # Default for old interface
-                    signals[ticker] = signal
-                    expected_returns[ticker] = exp_ret
-                except Exception as e:
-                    signals[ticker] = 'HOLD'
-                    expected_returns[ticker] = 0.0
-            
-            # ============================================================
-            # EXECUTION: Uses NEXT bar's Open price (T+1 Open)
-            # This is realistic: signal at T close, execute at T+1 open
-            # ============================================================
-            
-            # Get next trading day for execution prices
+            # Need next trading day to execute orders triggered on Close[t] -> Open[t+1]
             next_day_idx = i + 1
             if next_day_idx >= len(trading_dates):
                 continue  # No next day to execute
             
             next_date = trading_dates[next_day_idx]
-            
-            # Get next day's OPEN prices for execution
             execution_prices = {}
             for ticker, df in data_dict.items():
                 if next_date in df.index and 'Open' in df.columns:
                     execution_prices[ticker] = df.loc[next_date, 'Open']
                 elif next_date in df.index:
-                    execution_prices[ticker] = df.loc[next_date, 'Close']  # Fallback
+                    execution_prices[ticker] = df.loc[next_date, 'Close']
+
+            # ==================== PHASE 7: DAILY STOP-LOSS CHECK (queued to T+1 Open) ====================
+            stop_loss_tickers = set()
+            if self.config.use_stop_loss:
+                for ticker, position in list(portfolio.positions.items()):
+                    current_price = current_prices.get(ticker)
+                    if current_price is None or position.avg_cost <= 0:
+                        continue
+                    loss_pct = (current_price - position.avg_cost) / position.avg_cost
+                    if loss_pct <= -self.config.stop_loss_pct:
+                        stop_loss_tickers.add(ticker)
+
+                for ticker in stop_loss_tickers:
+                    position = portfolio.positions.get(ticker)
+                    exec_px = execution_prices.get(ticker)
+                    if position and exec_px and exec_px > 0:
+                        portfolio.execute_trade(
+                            date=next_date,
+                            ticker=ticker,
+                            action='SELL',
+                            shares=position.shares,
+                            price=exec_px
+                        )
+            # ==================== END STOP-LOSS ====================
+
+            # ==================== PHASE 7: DAILY DRAWDOWN CHECK (queued to T+1 Open) ====================
+            position_multiplier = 1.0
+            liquidated_tickers = set()
+            if self.drawdown_controller:
+                self.drawdown_controller.update(portfolio_value)
+                position_multiplier = self.drawdown_controller.get_position_multiplier()
+                
+                if self.drawdown_controller.should_liquidate():
+                    for ticker, position in list(portfolio.positions.items()):
+                        if ticker in stop_loss_tickers:
+                            continue
+                        exec_px = execution_prices.get(ticker)
+                        trim_shares = int(position.shares // 2)
+                        if exec_px and exec_px > 0 and trim_shares > 0:
+                            portfolio.execute_trade(
+                                date=next_date,
+                                ticker=ticker,
+                                action='SELL',
+                                shares=trim_shares,
+                                price=exec_px
+                            )
+                            liquidated_tickers.add(ticker)
+            # ==================== END DRAWDOWN ====================
+
+            # Check if rebalance day for strategy signal generation
+            if date not in rebalance_dates:
+                continue
+
+            # Refresh portfolio valuation after stop-loss/liquidation exits
+            exec_valuation_prices = dict(last_known_prices)
+            exec_valuation_prices.update(execution_prices)
+            portfolio_value = portfolio.get_total_value(exec_valuation_prices)
             
-            # Execute SELL signals first (to free up cash)
+            # Generate signals for each ticker (batch cross-sectional if supported)
+            signals = {}
+            expected_returns = {}
+            portfolio_state = {
+                'holdings': portfolio.get_holdings(),
+                'cash': portfolio.cash,
+                'total_value': portfolio_value,
+                'prices': current_prices
+            }
+
+            if getattr(signal_generator, '_is_batch_cross_sectional', False):
+                universe_to_date = {}
+                for ticker, df in data_dict.items():
+                    if date in df.index:
+                        df_to_date = df.loc[:date]
+                        if len(df_to_date) >= 50:
+                            universe_to_date[ticker] = df_to_date
+                batch_out = signal_generator.generate_batch(universe_to_date, portfolio_state)
+                for ticker, (sig, exp_ret) in batch_out.items():
+                    signals[ticker] = sig
+                    expected_returns[ticker] = exp_ret
+            else:
+                for ticker, df in data_dict.items():
+                    if date not in df.index:
+                        continue
+                    df_to_date = df.loc[:date]
+                    if len(df_to_date) < 50:
+                        continue
+                    try:
+                        result = signal_generator(ticker, df_to_date, portfolio_state)
+                        if isinstance(result, tuple):
+                            signal, exp_ret = result
+                        else:
+                            signal = result
+                            exp_ret = 0.0
+                        signals[ticker] = signal
+                        expected_returns[ticker] = exp_ret
+                    except Exception:
+                        signals[ticker] = 'HOLD'
+                        expected_returns[ticker] = 0.0
+            
+            # Execute SELL signals first at T+1 Open (to free up cash)
             for ticker, signal in signals.items():
-                if signal == 'SELL' and ticker in portfolio.positions:
+                if signal == 'SELL' and ticker in portfolio.positions and ticker not in liquidated_tickers:
                     position = portfolio.positions[ticker]
                     price = execution_prices.get(ticker)
                     if price:
                         portfolio.execute_trade(
-                            date=next_date,  # Trade on next day
+                            date=next_date,
                             ticker=ticker,
                             action='SELL',
                             shares=position.shares,
@@ -519,15 +541,15 @@ class Backtester:
                         )
             
             # Execute BUY signals with risk-adjusted sizing
-            # CRITICAL: Sort by expected return (highest first) for priority allocation
             buy_candidates = [
                 (t, expected_returns.get(t, 0.0)) 
                 for t, s in signals.items() 
-                if s == 'BUY'
+                if s == 'BUY' and t not in stop_loss_tickers
             ]
-            buy_candidates.sort(key=lambda x: x[1], reverse=True)  # Highest expected return first
+            buy_candidates.sort(key=lambda x: x[1], reverse=True)
             
-            if buy_candidates and portfolio.cash > self.config.min_cash_buffer:
+            if position_multiplier > 0.0 and buy_candidates and portfolio.cash > self.config.min_cash_buffer:
+                portfolio_value = portfolio.get_total_value(exec_valuation_prices)
                 available_cash = portfolio.cash - self.config.min_cash_buffer
                 
                 for ticker, exp_return in buy_candidates:
@@ -535,41 +557,47 @@ class Backtester:
                     if not price or price <= 0:
                         continue
                     
-                    # Calculate position size
                     if self.risk_manager:
                         ticker_df = data_dict.get(ticker)
                         if ticker_df is not None:
-                            df_to_date = ticker_df.loc[:date]  # Use signal date for vol calc
+                            df_to_date = ticker_df.loc[:date]
+                            est_exec_px, _ = portfolio.cost_tracker.cost_model.calculate_execution_price('BUY', price, 1)
                             shares, _ = self.risk_manager.calculate_position_size(
                                 ticker=ticker,
-                                current_price=price,
+                                current_price=est_exec_px,
                                 available_cash=available_cash,
                                 portfolio_value=portfolio_value,
                                 historical_data=df_to_date,
                                 current_holdings=portfolio.get_holdings(),
-                                current_prices=execution_prices
+                                current_prices=exec_valuation_prices
                             )
                         else:
                             shares = int(available_cash * 0.1 / price)
                     else:
-                        # Equal weight fallback
                         budget = available_cash / max(len(buy_candidates), 1)
                         shares = int(budget / price)
                     
+                    trade = None
                     if shares > 0:
-                        # Apply drawdown position multiplier
                         if position_multiplier < 1.0:
                             shares = int(shares * position_multiplier)
-                        
+                        if shares > 0 and self.risk_manager:
+                            est_exec_px, _ = portfolio.cost_tracker.cost_model.calculate_execution_price('BUY', price, shares)
+                            is_valid, _ = self.risk_manager.validate_trade(
+                                ticker, 'BUY', shares, est_exec_px,
+                                portfolio.get_holdings(), exec_valuation_prices,
+                                portfolio.cash, portfolio_value
+                            )
+                            if not is_valid:
+                                shares = 0
                         if shares > 0:
                             trade = portfolio.execute_trade(
-                                date=next_date,  # Trade on next day
+                                date=next_date,
                                 ticker=ticker,
                                 action='BUY',
                                 shares=shares,
                                 price=price
                             )
-                        
                         if trade:
                             available_cash = portfolio.cash - self.config.min_cash_buffer
             
@@ -580,12 +608,15 @@ class Backtester:
         # Create results
         portfolio_series = pd.Series(portfolio_values, index=dates_tracked)
         
-        if benchmark_values:
-            # Normalize benchmark to same starting value
-            benchmark_series = pd.Series(benchmark_values, index=dates_tracked[:len(benchmark_values)])
-            benchmark_series = benchmark_series / benchmark_series.iloc[0] * self.config.initial_cash
+        if benchmark_prices is not None and not benchmark_prices.empty:
+            benchmark_series = benchmark_prices.reindex(dates_tracked).ffill().dropna()
+            if not benchmark_series.empty and benchmark_series.iloc[0] > 0:
+                benchmark_series = benchmark_series / benchmark_series.iloc[0] * self.config.initial_cash
+            else:
+                benchmark_series = pd.Series(self.config.initial_cash, index=dates_tracked)
         else:
-            benchmark_series = pd.Series(dtype=float)
+            # Flat 0% benchmark placeholder so PerformanceCalculator never zeroes out strategy metrics
+            benchmark_series = pd.Series(self.config.initial_cash, index=dates_tracked)
         
         # Calculate regime labels
         regime_labels = None
@@ -709,61 +740,50 @@ def create_ml_signal_generator(predictor, threshold_buy: float = 0.55, threshold
 
 def create_cross_sectional_signal_generator(predictor, buy_pct: float = 0.10, sell_pct: float = 0.10):
     """
-    Create a signal generator that uses cross-sectional ranking.
-    
-    Instead of absolute thresholds, ranks all tickers by predicted return
-    and generates BUY for top X%, SELL for bottom X%.
-    
-    This approach works because predicting rankings is easier than 
-    predicting returns. Reference: Jegadeesh & Titman (1993)
-    
-    Args:
-        predictor: Predictor instance with predict() method  
-        buy_pct: Percentage of top stocks to buy (default 10%)
-        sell_pct: Percentage of bottom stocks to sell (default 10%)
-        
-    Returns:
-        Signal generator function that returns (signal, expected_return)
+    Create a batch-aware signal generator that ranks the COMPLETE cross-section
+    for each trading date before assigning BUY (top buy_pct) and SELL (bottom sell_pct).
+    Order-independent across tickers.
     """
-    # Cache for storing predictions across tickers for current date
-    _cache = {'predictions': {}, 'current_date': None, 'ranked': False}
-    
+    def generate_batch(universe_to_date: Dict[str, pd.DataFrame], portfolio_state: Dict) -> Dict[str, tuple]:
+        preds = {}
+        for ticker, df in universe_to_date.items():
+            try:
+                pred = float(predictor.predict(df))
+                if not np.isnan(pred) and not np.isinf(pred):
+                    preds[ticker] = pred
+            except Exception:
+                continue
+
+        if not preds:
+            return {}
+
+        sorted_tickers = sorted(preds.items(), key=lambda x: x[1], reverse=True)
+        n_total = len(sorted_tickers)
+        n_buy = max(1, int(n_total * buy_pct))
+        n_sell = max(1, int(n_total * sell_pct))
+
+        buy_set = {t for t, _ in sorted_tickers[:n_buy]}
+        sell_set = {t for t, _ in sorted_tickers[-n_sell:]}
+
+        out = {}
+        for ticker, pred in sorted_tickers:
+            if ticker in buy_set:
+                out[ticker] = ('BUY', pred)
+            elif ticker in sell_set:
+                out[ticker] = ('SELL', pred)
+            else:
+                out[ticker] = ('HOLD', pred)
+        return out
+
     def generate_signal(ticker: str, df: pd.DataFrame, portfolio_state: Dict) -> tuple:
         try:
-            # Get current date
-            current_date = df.index[-1] if len(df) > 0 else None
-            
-            # Reset cache on new date
-            if _cache['current_date'] != current_date:
-                _cache['predictions'] = {}
-                _cache['current_date'] = current_date
-                _cache['ranked'] = False
-            
-            # Get prediction for this ticker
-            pred = predictor.predict(df)
-            _cache['predictions'][ticker] = pred
-            
-            # Sort and assign signals
-            preds = _cache['predictions']
-            sorted_tickers = sorted(preds.items(), key=lambda x: x[1], reverse=True)
-            n_total = len(sorted_tickers)
-            n_buy = max(1, int(n_total * buy_pct))
-            n_sell = max(1, int(n_total * sell_pct))
-            
-            buy_set = set([t for t, _ in sorted_tickers[:n_buy]])
-            sell_set = set([t for t, _ in sorted_tickers[-n_sell:]])
-            
-            if ticker in buy_set:
-                signal = 'BUY'
-            elif ticker in sell_set:
-                signal = 'SELL'
-            else:
-                signal = 'HOLD'
-            
-            return (signal, pred)
+            pred = float(predictor.predict(df))
+            return ('HOLD', pred)
         except Exception:
             return ('HOLD', 0.0)
-    
+
+    generate_signal._is_batch_cross_sectional = True
+    generate_signal.generate_batch = generate_batch
     return generate_signal
 
 

@@ -57,7 +57,7 @@ def train_lstm(
     print(f"  Window step: {window_step} (non-overlapping: {window_step >= sequence_length})")
     print(f"  Threshold: mean + {sigma_multiplier}*sigma")
     
-    X_all, y_all = [], []
+    X_all, y_all, dates_all = [], [], []
     
     for ticker, df in data_dict.items():
         try:
@@ -66,21 +66,22 @@ def train_lstm(
             if len(features_df) < sequence_length + horizon + 60:
                 continue
             
-            # Create target (point-in-time: uses forward returns)
+            # Create target (point-in-time: uses forward returns vs causal past stats)
             target = create_pit_target(df, horizon=horizon, sigma_multiplier=sigma_multiplier)
-            target = target.loc[features_df.index]
             
-            # Create sequences with specified step
-            X, y = create_sequences(
+            # Create sequences with specified step and capture decision timestamps
+            X, y, seq_dates = create_sequences(
                 features_df, 
                 target, 
                 sequence_length=sequence_length,
-                step_size=window_step
+                step_size=window_step,
+                return_dates=True
             )
             
             if len(X) > 0:
                 X_all.append(X)
                 y_all.append(y)
+                dates_all.append(pd.to_datetime(seq_dates).values)
                 
         except Exception as e:
             if verbose:
@@ -92,19 +93,38 @@ def train_lstm(
     
     X_all = np.concatenate(X_all, axis=0)
     y_all = np.concatenate(y_all, axis=0)
+    dates_all = np.concatenate(dates_all, axis=0)
+
+    # Sort globally by decision timestamp so train/val split is strictly chronological
+    time_order = np.argsort(dates_all, kind='mergesort')
+    X_all = X_all[time_order]
+    y_all = y_all[time_order]
+    dates_all = dates_all[time_order]
     
     print(f"\nTraining samples: {len(X_all)}")
-    print(f"  Positive class: {y_all.sum()} ({100*y_all.mean():.1f}%)")
-    print(f"  Negative class: {len(y_all) - y_all.sum()} ({100*(1-y_all.mean()):.1f}%)")
+    print(f"  Date range: {pd.Timestamp(dates_all[0]).strftime('%Y-%m-%d')} to {pd.Timestamp(dates_all[-1]).strftime('%Y-%m-%d')}")
+    print(f"  Positive class: {int(y_all.sum())} ({100*y_all.mean():.1f}%)")
+    print(f"  Negative class: {int(len(y_all) - y_all.sum())} ({100*(1-y_all.mean()):.1f}%)")
     
-    # Time-based split (no shuffling!)
-    split_idx = int(len(X_all) * (1 - validation_split))
-    X_train, X_val = X_all[:split_idx], X_all[split_idx:]
-    y_train, y_val = y_all[:split_idx], y_all[split_idx:]
+    # Strict chronological date-based split with horizon purge gap (no ticker-order leakage)
+    unique_dates = np.array(sorted(pd.unique(dates_all)))
+    val_start_pos = max(1, int(len(unique_dates) * (1 - validation_split)))
+    purge_gap = max(int(horizon), 1)
+    train_end_pos = max(1, val_start_pos - purge_gap)
+    train_cutoff = unique_dates[train_end_pos - 1]
+    val_start = unique_dates[val_start_pos]
+
+    train_mask = dates_all <= train_cutoff
+    val_mask = dates_all >= val_start
+    X_train, X_val = X_all[train_mask], X_all[val_mask]
+    y_train, y_val = y_all[train_mask], y_all[val_mask]
+
+    if len(X_train) == 0 or len(X_val) == 0:
+        raise ValueError("Chronological split produced empty train or validation set")
     
-    print(f"\nTrain/Val split:")
-    print(f"  Train: {len(X_train)} samples")
-    print(f"  Val: {len(X_val)} samples")
+    print(f"\nChronological Purged Train/Val split (purge={purge_gap}d):")
+    print(f"  Train: {len(X_train)} samples (<= {pd.Timestamp(train_cutoff).strftime('%Y-%m-%d')})")
+    print(f"  Val:   {len(X_val)} samples (>= {pd.Timestamp(val_start).strftime('%Y-%m-%d')})")
     
     if use_lstm:
         # LSTM training
@@ -133,6 +153,18 @@ def train_lstm(
         
         model.save(save_path)
         val_loss, val_acc = model.evaluate(X_val, y_val, verbose=0)
+
+        # Also train & save Lambda-compatible XGBoost threshold artifact so environments
+        # without TensorFlow (e.g., AWS Lambda) never serve stale weights
+        import joblib
+        X_train_flat = X_train.reshape(X_train.shape[0], -1)
+        X_val_flat = X_val.reshape(X_val.shape[0], -1)
+        xgb_model = build_xgb_threshold_model()
+        xgb_model.fit(X_train_flat, y_train, eval_set=[(X_val_flat, y_val)], verbose=False)
+        xgb_save_path = save_path.replace('.h5', '_xgb.joblib')
+        os.makedirs(os.path.dirname(xgb_save_path) or '.', exist_ok=True)
+        joblib.dump(xgb_model, xgb_save_path)
+        print(f"Synced Lambda-compatible XGBoost threshold artifact to {xgb_save_path}")
         
     else:
         # XGBoost fallback - flatten sequences for tabular model

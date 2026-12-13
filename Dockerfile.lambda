@@ -21,6 +21,7 @@ COPY config/ ${LAMBDA_TASK_ROOT}/config/
 COPY models/ ${LAMBDA_TASK_ROOT}/models/
 COPY scripts/ ${LAMBDA_TASK_ROOT}/scripts/
 COPY data/sp500_tickers.txt ${LAMBDA_TASK_ROOT}/data/
+COPY data/sp500_current.csv ${LAMBDA_TASK_ROOT}/data/
 
 # Create runtime directories
 RUN mkdir -p ${LAMBDA_TASK_ROOT}/data/ledgers \

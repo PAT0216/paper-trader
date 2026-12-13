@@ -120,22 +120,15 @@ class LSTMStrategy(BaseStrategy):
         self, 
         data_dict: Dict[str, pd.DataFrame],
         top_pct: float = 0.02,  # Top 2% = ~10 stocks from 500
-        bottom_pct: float = 0.02
+        bottom_pct: float = 0.02,
+        scores: Optional[Dict[str, float]] = None,
     ) -> Dict[str, str]:
         """
         Generate trading signals using probability ranking.
-        
-        Uses cross-sectional ranking of confidence-weighted probabilities.
-        
-        Args:
-            data_dict: Dictionary of {ticker: OHLCV DataFrame}
-            top_pct: Top percentile for BUY signals
-            bottom_pct: Bottom percentile for SELL signals
-            
-        Returns:
-            Dictionary of {ticker: 'BUY' | 'SELL' | 'HOLD'}
+        Accepts precomputed scores to avoid double stochastic MC-Dropout passes.
         """
-        scores = self.rank_universe(data_dict)
+        if scores is None:
+            scores = self.rank_universe(data_dict)
         return self._cross_sectional_rank(scores, top_pct, bottom_pct)
     
     def train(self, data_dict: Dict[str, pd.DataFrame], **kwargs):

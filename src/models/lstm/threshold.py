@@ -14,27 +14,35 @@ import numpy as np
 def compute_threshold_target(
     returns: pd.Series,
     sigma_multiplier: float = 2.0,
-    lookback: int = 60
+    lookback: int = 60,
+    past_returns: pd.Series = None
 ) -> pd.Series:
     """
-    Compute threshold classification target.
+    Compute threshold classification target without look-ahead bias.
     
-    A return exceeds threshold if it's > (rolling_mean + k * rolling_std).
-    This identifies statistically significant positive returns.
+    A forward return exceeds threshold if it's > (rolling_mean + k * rolling_std),
+    where rolling_mean and rolling_std are computed strictly from PAST realized
+    returns up to time t (never from future/forward returns).
+    Rows with NaN returns or NaN thresholds preserve NaN instead of being coerced to 0.
     
     Args:
-        returns: Series of log returns
+        returns: Series of forward log returns to classify
         sigma_multiplier: Number of standard deviations above mean (default: 2.0)
         lookback: Rolling window for mean/std calculation
+        past_returns: Causal past realized log returns; if omitted, uses returns.shift(1)
     
     Returns:
-        Binary series (1 if exceeds threshold, 0 otherwise)
+        Float series of 1.0 / 0.0 / NaN (preserving invalid/warmup/tail rows as NaN)
     """
-    rolling_mean = returns.rolling(lookback).mean()
-    rolling_std = returns.rolling(lookback).std()
+    baseline = past_returns if past_returns is not None else returns.shift(1)
+    rolling_mean = baseline.rolling(lookback, min_periods=lookback).mean()
+    rolling_std = baseline.rolling(lookback, min_periods=lookback).std()
     threshold = rolling_mean + sigma_multiplier * rolling_std
-    
-    return (returns > threshold).astype(int)
+
+    valid = returns.notna() & threshold.notna()
+    target = pd.Series(np.nan, index=returns.index, dtype=float)
+    target.loc[valid] = (returns.loc[valid] > threshold.loc[valid]).astype(float)
+    return target
 
 
 def compute_cagr_normalized_return(
@@ -106,6 +114,14 @@ def create_pit_target(
     Returns:
         Binary target series
     """
+    close = df['Close'] if 'Close' in df.columns else df['close']
+    # Causal past realized log returns over the same horizon (known at time t)
+    past_returns = np.log(close / close.shift(horizon))
     forward_returns = compute_forward_returns(df, horizon)
-    target = compute_threshold_target(forward_returns, sigma_multiplier, lookback)
+    target = compute_threshold_target(
+        forward_returns,
+        sigma_multiplier=sigma_multiplier,
+        lookback=lookback,
+        past_returns=past_returns,
+    )
     return target

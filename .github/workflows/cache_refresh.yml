@@ -5,7 +5,7 @@ name: Daily Cache Refresh
 
 on:
   schedule:
-    - cron: '0 21 * * 1-5'  # Mon-Fri at 9 PM UTC (before trading workflows)
+    - cron: '30 21 * * 1-5'  # Mon-Fri 21:30 UTC (4:30 PM EST / 5:30 PM EDT - after market close year-round)
   workflow_dispatch:
 
 permissions:
@@ -78,7 +78,7 @@ jobs:
 
       - name: Save Market Data Cache
         uses: actions/cache/save@v4
-        if: always()
+        if: success()
         with:
           path: data/market.db
           key: market-data-v3-${{ github.run_id }}

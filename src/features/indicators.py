@@ -96,7 +96,7 @@ def compute_volatility_ratio(close, short_period=10, long_period=60):
     long_vol = returns.rolling(long_period).std()
     return short_vol / long_vol
 
-def generate_features(df, include_target=False):
+def generate_features(df, include_target=False, drop_na=True):
     """
     Generates technical indicator features from OHLCV data.
     
@@ -106,6 +106,9 @@ def generate_features(df, include_target=False):
     Args:
         df: DataFrame with OHLCV columns
         include_target: If True, also creates target column (only for training)
+        drop_na: If True (default), drop rows with NaN/inf after feature generation.
+                 Pass False before calling create_target() so shift(-horizon) runs
+                 on the contiguous price series.
         
     Returns:
         DataFrame with feature columns added
@@ -150,11 +153,16 @@ def generate_features(df, include_target=False):
     
     # ==================== END PHASE 3.5 ====================
     
-    # Target (ONLY if requested - keeps feature generation separate)
+    # Target computed on contiguous series BEFORE dropping feature NaNs
     if include_target:
         df = create_target(df, target_type='regression')
+
+    # Sanitize infinities consistently across training and inference
+    df = df.replace([np.inf, -np.inf], np.nan)
     
-    return df.dropna()
+    if drop_na:
+        return df.dropna()
+    return df
 
 
 def create_target(df, target_type='regression', horizon=1):

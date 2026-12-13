@@ -2,7 +2,12 @@ name: CI Tests
 
 on:
   push:
-    branches: [refactor/*, feature/*]
+    branches: [main, refactor/*, feature/*, audit/*]
+    paths-ignore:
+      - 'data/**'
+      - 'models/**'
+      - 'dashboard/_data_version.py'
+      - '.cache_last_updated'
   pull_request:
     branches: [main]
 
@@ -25,7 +30,7 @@ jobs:
           pip install pytest pytest-cov
       
       - name: Run unit tests
-        run: pytest tests/ -v --tb=short --ignore=tests/sentinull/ --ignore=tests/test_explainability.py
+        run: pytest tests/ -v --tb=short --ignore=tests/sentinull/
       
       - name: Test strategy imports
         run: |

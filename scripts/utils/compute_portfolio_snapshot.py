@@ -144,7 +144,7 @@ def process_single_strategy(strategy: str) -> dict:
     # Use database max date since that's when the prices are from
     price_date = get_latest_date(DB_PATH)
     print(f"\n[Ledger] Updating with daily value for {price_date}...")
-    append_portfolio_value_to_ledger(ledger_path, value, price_date, strategy)
+    append_portfolio_value_to_ledger(ledger_path, value, price_date, strategy, cash_balance=cash)
     
     # Create snapshot
     snapshot = {
@@ -254,19 +254,30 @@ def add_spy_benchmark(snapshot: dict):
         
         spy_df = None
         
+        # Cap SPY end_date to snapshot['price_date'] so benchmark aligns with portfolio valuation date
+        price_date_cap = snapshot.get('price_date')
+        yf_end = None
+        if price_date_cap:
+            try:
+                yf_end = (pd.to_datetime(price_date_cap) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
+            except Exception:
+                yf_end = None
+
         # Fetch SPY from yfinance
         if first_date:
             try:
                 import yfinance as yf
                 ticker = yf.Ticker('SPY')
-                hist = ticker.history(start=first_date, end=None)
+                hist = ticker.history(start=first_date, end=yf_end)
                 if not hist.empty:
                     hist = hist.reset_index()
                     spy_df = pd.DataFrame({
                         'date': hist['Date'].astype(str).str[:10],
                         'price': hist['Close']
                     })
-                    print(f"  Fetched {len(spy_df)} days of SPY from yfinance")
+                    if price_date_cap:
+                        spy_df = spy_df[spy_df['date'] <= str(price_date_cap)[:10]]
+                    print(f"  Fetched {len(spy_df)} days of SPY from yfinance (capped to {price_date_cap})")
             except Exception as e:
                 print(f"  yfinance failed: {e}, trying database...")
         
@@ -274,12 +285,20 @@ def add_spy_benchmark(snapshot: dict):
         if spy_df is None and first_date and os.path.exists(DB_PATH):
             try:
                 con = sqlite3.connect(DB_PATH)
-                spy_df = pd.read_sql_query("""
-                    SELECT date, COALESCE(adj_close, close) AS price
-                    FROM price_data
-                    WHERE ticker = 'SPY' AND date >= ?
-                    ORDER BY date ASC
-                """, con, params=(first_date,))
+                if price_date_cap:
+                    spy_df = pd.read_sql_query("""
+                        SELECT date, COALESCE(adj_close, close) AS price
+                        FROM price_data
+                        WHERE ticker = 'SPY' AND date >= ? AND date <= ?
+                        ORDER BY date ASC
+                    """, con, params=(first_date, str(price_date_cap)[:10]))
+                else:
+                    spy_df = pd.read_sql_query("""
+                        SELECT date, COALESCE(adj_close, close) AS price
+                        FROM price_data
+                        WHERE ticker = 'SPY' AND date >= ?
+                        ORDER BY date ASC
+                    """, con, params=(first_date,))
                 con.close()
                 if not spy_df.empty:
                     print(f"  Using cached SPY data ({len(spy_df)} days)")
@@ -318,6 +337,32 @@ def add_spy_benchmark(snapshot: dict):
             }
             with open('data/spy_benchmark.json', 'w') as f:
                 json.dump(spy_history, f, indent=2)
+        else:
+            # Fallback 3: preserve existing benchmark from spy_benchmark.json / portfolio_snapshot.json
+            # so temporary yfinance rate limits never blank out the SPY benchmark card
+            if os.path.exists(OUTPUT_PATH):
+                try:
+                    with open(OUTPUT_PATH, 'r') as f:
+                        prev_snap = json.load(f)
+                    if prev_snap.get('benchmark'):
+                        snapshot['benchmark'] = prev_snap['benchmark']
+                        print("  Preserved existing SPY benchmark from portfolio_snapshot.json")
+                except Exception:
+                    pass
+            if 'benchmark' not in snapshot and os.path.exists('data/spy_benchmark.json'):
+                try:
+                    with open('data/spy_benchmark.json', 'r') as f:
+                        sb = json.load(f)
+                    snapshot['benchmark'] = {
+                        'ticker': 'SPY',
+                        'return_pct': round(float(sb.get('total_return', 0.0)), 2),
+                        'value': round(float(sb.get('final_value', INITIAL_CAPITAL)), 2),
+                        'start_date': sb.get('start_date', first_date),
+                        'end_date': sb.get('end_date', '')
+                    }
+                    print("  Restored SPY benchmark from data/spy_benchmark.json")
+                except Exception:
+                    pass
     except Exception as e:
         print(f"  Error: {e}")
 

@@ -5,10 +5,45 @@ Provides position sizing, portfolio constraints, and risk metrics to prevent
 catastrophic losses and ensure prudent capital allocation.
 """
 
+import os
 import numpy as np
 import pandas as pd
 from typing import Dict, Tuple, Optional
 from dataclasses import dataclass
+
+_GICS_SECTOR_NORMALIZATION = {
+    'Information Technology': 'Technology',
+    'Health Care': 'Healthcare',
+    'Consumer Discretionary': 'Consumer',
+    'Consumer Staples': 'Consumer',
+}
+
+
+def _load_sp500_sector_map() -> Dict[str, str]:
+    """Load full S&P 500 ticker -> sector map from data/sp500_current.csv if available."""
+    sector_map: Dict[str, str] = {}
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    candidates = [
+        os.path.join(repo_root, 'data', 'sp500_current.csv'),
+        os.path.join('data', 'sp500_current.csv'),
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                df = pd.read_csv(path)
+                if 'Symbol' in df.columns and 'GICS Sector' in df.columns:
+                    for _, row in df.iterrows():
+                        sym = str(row['Symbol']).strip()
+                        raw_sec = str(row['GICS Sector']).strip()
+                        if sym and raw_sec and raw_sec != 'nan':
+                            sec = _GICS_SECTOR_NORMALIZATION.get(raw_sec, raw_sec)
+                            sector_map[sym] = sec
+                            if '.' in sym:
+                                sector_map[sym.replace('.', '-')] = sec
+                    break
+            except Exception:
+                continue
+    return sector_map
 
 
 @dataclass
@@ -112,8 +147,9 @@ class RiskManager:
         """
         self.limits = risk_limits or RiskLimits()
         
-        # Sector mappings for S&P 500 tickers (simplified)
-        self.sector_map = {
+        # Load full S&P 500 GICS sector map and overlay curated fallback mappings
+        self.sector_map = _load_sp500_sector_map()
+        fallback_sectors = {
             # Indices
             'SPY': 'Index', 'QQQ': 'Index', 'IWM': 'Index', 'DIA': 'Index',
             # Tech
@@ -132,6 +168,7 @@ class RiskManager:
             # Energy/Industrial
             'XOM': 'Energy', 'CVX': 'Energy', 'BA': 'Industrials', 'CAT': 'Industrials',
         }
+        self.sector_map.update(fallback_sectors)
     
     def calculate_position_size(
         self,
@@ -172,9 +209,18 @@ class RiskManager:
         if available_cash < current_price:
             return 0, "Insufficient cash for even 1 share"
         
-        # Step 1: Calculate position limit based on max position percentage
+        # Step 1: Calculate remaining position capacity including existing holdings
+        existing_shares = current_holdings.get(ticker, 0)
+        existing_price = current_prices.get(ticker, current_price)
+        existing_value = existing_shares * existing_price
         max_position_value = portfolio_value * self.limits.max_position_pct
-        max_shares_by_position_limit = int(max_position_value / current_price)
+        remaining_position_value = max_position_value - existing_value
+        if remaining_position_value < current_price:
+            return 0, (
+                f"Position limit reached: {ticker} already at "
+                f"{existing_value / portfolio_value:.1%} (limit {self.limits.max_position_pct:.1%})"
+            )
+        max_shares_by_position_limit = int(remaining_position_value / current_price)
         
         # Step 2: Calculate volatility-adjusted position size
         volatility = self._calculate_volatility(historical_data)
@@ -359,9 +405,9 @@ class RiskManager:
         if portfolio_value == 0:
             return 0.0
         
-        # Get daily returns for each holding
-        portfolio_returns = []
+        # Get date-aligned daily returns for each holding
         lookback = self.limits.volatility_lookback
+        weighted_series = []
         
         for ticker, shares in holdings.items():
             if ticker not in historical_data:
@@ -372,15 +418,19 @@ class RiskManager:
                 continue
             
             daily_returns = df['Close'].pct_change().dropna()
+            if daily_returns.empty:
+                continue
             position_value = shares * prices.get(ticker, 0)
             weight = position_value / portfolio_value
-            
-            if len(portfolio_returns) == 0:
-                portfolio_returns = (daily_returns * weight).values
-            else:
-                # Align lengths (simple approach: trim to minimum)
-                min_len = min(len(portfolio_returns), len(daily_returns))
-                portfolio_returns = portfolio_returns[-min_len:] + (daily_returns.values[-min_len:] * weight)
+            weighted_series.append((daily_returns * weight).rename(ticker))
+        
+        if not weighted_series:
+            return None
+
+        aligned_returns = pd.concat(weighted_series, axis=1, join='inner')
+        if aligned_returns.empty:
+            aligned_returns = pd.concat(weighted_series, axis=1).fillna(0.0)
+        portfolio_returns = aligned_returns.sum(axis=1).values
         
         if len(portfolio_returns) == 0:
             return None
@@ -420,15 +470,23 @@ class RiskManager:
             Tuple of (is_valid, reason)
         """
         if action == "BUY":
+            if shares <= 0 or pd.isna(price) or price <= 0:
+                return False, f"Invalid buy order: shares={shares}, price={price}"
+            if pd.isna(portfolio_value) or portfolio_value <= 0:
+                return False, f"Invalid portfolio value: {portfolio_value}"
+
             trade_value = shares * price
             
             # Check 1: Sufficient cash
             if trade_value > cash_balance:
                 return False, f"Insufficient cash: need ${trade_value:.2f}, have ${cash_balance:.2f}"
             
-            # Check 2: Position size limit
-            position_pct = trade_value / portfolio_value
-            if position_pct > self.limits.max_position_pct:
+            # Check 2: Total post-trade position size limit (existing + new)
+            existing_shares = current_holdings.get(ticker, 0)
+            existing_price = current_prices.get(ticker, price)
+            total_position_value = existing_shares * existing_price + trade_value
+            position_pct = total_position_value / portfolio_value
+            if position_pct > self.limits.max_position_pct + 1e-9:
                 return False, f"Position too large: {position_pct:.1%} > {self.limits.max_position_pct:.1%} limit"
             
             # Check 3: Sector concentration

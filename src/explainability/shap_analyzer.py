@@ -23,6 +23,28 @@ from typing import Dict, List, Tuple, Optional
 import joblib
 
 
+class _XGBoostNativeShapExplainer:
+    """
+    Fallback exact TreeSHAP explainer using XGBoost's native pred_contribs=True.
+    Handles xgboost>=2.1 UBJSON base_score='[5E-1]' incompatibilities in older shap releases.
+    """
+
+    def __init__(self, model):
+        import xgboost as xgb
+        self._xgb = xgb
+        self._booster = model.get_booster() if hasattr(model, "get_booster") else model
+        self.expected_value = 0.0
+
+    def shap_values(self, features: np.ndarray, check_additivity: bool = False) -> np.ndarray:
+        arr = np.asarray(features, dtype=float)
+        if arr.ndim == 1:
+            arr = arr.reshape(1, -1)
+        dmat = self._xgb.DMatrix(arr)
+        contribs = self._booster.predict(dmat, pred_contribs=True)
+        self.expected_value = float(np.mean(contribs[:, -1]))
+        return contribs[:, :-1]
+
+
 class ShapAnalyzer:
     """
     SHAP-based explainability for XGBoost trading model.
@@ -54,8 +76,15 @@ class ShapAnalyzer:
             raise ValueError("Model not loaded. Call load_model() first.")
         
         print("Initializing SHAP explainer (this may take a moment)...")
-        self.explainer = shap.TreeExplainer(self.model)
-        print("✅ SHAP explainer ready")
+        try:
+            self.explainer = shap.TreeExplainer(self.model)
+        except ValueError as e:
+            if "could not convert string to float" in str(e):
+                print("Falling back to XGBoost native TreeSHAP (pred_contribs=True) for xgboost/shap compatibility")
+                self.explainer = _XGBoostNativeShapExplainer(self.model)
+            else:
+                raise
+        print("SHAP explainer ready")
     
     def load_model(self, model_path: str):
         """
@@ -105,11 +134,14 @@ class ShapAnalyzer:
         if self.explainer is None:
             self._initialize_explainer()
         
-        # Ensure 2D array
-        if features.ndim == 1:
+        # Track whether input was 1D so single-sample callers get a 1D vector back
+        was_1d = features.ndim == 1
+        if was_1d:
             features = features.reshape(1, -1)
         
         shap_values = self.explainer.shap_values(features, check_additivity=check_additivity)
+        if was_1d and getattr(shap_values, "ndim", 1) == 2 and shap_values.shape[0] == 1:
+            shap_values = shap_values[0]
         
         return shap_values
     

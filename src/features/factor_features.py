@@ -131,18 +131,27 @@ def calculate_quality_score(roe: float, debt_to_equity: float,
     return np.mean(scores)
 
 
-def calculate_factor_scores(data_dict: Dict[str, pd.DataFrame],
-                            use_cache: bool = True) -> pd.DataFrame:
+def calculate_factor_scores(
+    data_dict: Dict[str, pd.DataFrame],
+    use_cache: bool = True,
+    as_of_date: Optional[str] = None,
+    allow_live_info: bool = False,
+) -> pd.DataFrame:
     """
     Calculate all factor scores for a universe of stocks.
     
-    Args:
-        data_dict: {ticker: OHLCV DataFrame}
-        use_cache: Whether to cache fundamental data
-        
-    Returns:
-        DataFrame with columns: [ticker, value, quality, momentum, composite]
+    IMPORTANT: yfinance Ticker.info only returns current live fundamentals.
+    If called for historical backtesting (`as_of_date` in the past) without
+    explicit `allow_live_info=True`, raises ValueError to prevent look-ahead leakage.
     """
+    if as_of_date is not None and not allow_live_info:
+        as_of_ts = pd.to_datetime(as_of_date)
+        if as_of_ts < pd.Timestamp.now().normalize() - pd.Timedelta(days=7):
+            raise ValueError(
+                f"Point-in-time leakage guard: calculate_factor_scores uses live yf.Ticker.info "
+                f"and cannot be used for historical as_of_date={as_of_date} without PIT fundamentals."
+            )
+
     results = []
     
     for ticker, df in data_dict.items():

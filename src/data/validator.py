@@ -108,8 +108,8 @@ class DataValidator:
         if isinstance(df.index, pd.DatetimeIndex):
             df = df[df.index >= self.min_date]
             if df.empty:
-                warnings.append(f"{ticker}: No data after {self.min_date.strftime('%Y-%m-%d')}")
-                return ValidationResult(is_valid=True, errors=errors, warnings=warnings)
+                errors.append(f"{ticker}: No data after {self.min_date.strftime('%Y-%m-%d')}")
+                return ValidationResult(is_valid=False, errors=errors, warnings=warnings)
         
         # Check 2: Required columns exist
         missing_cols = set(required_columns) - set(df.columns)
@@ -205,22 +205,27 @@ class DataValidator:
         return None
     
     def _check_missing_values(self, df: pd.DataFrame, ticker: str) -> Optional[str]:
-        """Detect missing values in critical columns."""
-        critical_columns = ['Close', 'Volume']
+        """Detect missing values across OHLCV columns without early-return blind spots."""
+        critical_columns = ['Open', 'High', 'Low', 'Close', 'Volume']
+        critical_msgs = []
+        warning_msgs = []
         
         for col in critical_columns:
             if col not in df.columns:
                 continue
             
-            missing_count = df[col].isna().sum()
+            missing_count = int(df[col].isna().sum())
             if missing_count > 0:
                 missing_pct = missing_count / len(df)
-                
                 if missing_pct > self.max_missing_pct:
-                    return f"{ticker}: {col} has {missing_pct:.1%} missing values (CRITICAL)"
+                    critical_msgs.append(f"{col} has {missing_pct:.1%} missing values (CRITICAL)")
                 else:
-                    return f"{ticker}: {col} has {missing_count} missing values ({missing_pct:.1%})"
+                    warning_msgs.append(f"{col} has {missing_count} missing values ({missing_pct:.1%})")
         
+        if critical_msgs:
+            return f"{ticker}: " + "; ".join(critical_msgs)
+        if warning_msgs:
+            return f"{ticker}: " + "; ".join(warning_msgs)
         return None
     
     def _check_price_validity(self, df: pd.DataFrame, ticker: str) -> List[str]:

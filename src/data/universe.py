@@ -9,13 +9,21 @@ from datetime import datetime
 import os
 
 class UniverseManager:
-    def __init__(self, current_tickers: list[str], changes_csv: str):
+    def __init__(self, current_tickers: list[str], changes_csv: str, allow_static: bool = True):
         self.current_tickers = set(current_tickers)
+        self.allow_static = allow_static
         self.changes = self._load_changes(changes_csv)
         
     def _load_changes(self, csv_path: str) -> pd.DataFrame:
-        """Load and parse changes CSV."""
+        """Load and parse historical constituent changes CSV."""
         if not os.path.exists(csv_path):
+            msg = (
+                f"Historical constituent changes file not found at '{csv_path}'. "
+                "Using static current constituents introduces survivorship bias."
+            )
+            if not self.allow_static:
+                raise FileNotFoundError(msg)
+            print(f"WARNING: {msg}")
             return pd.DataFrame(columns=['date', 'add', 'remove'])
             
         df = pd.read_csv(csv_path)

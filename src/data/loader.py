@@ -9,6 +9,7 @@ Smart data loading with SQLite caching:
 """
 
 import yfinance as yf
+import numpy as np
 import pandas as pd
 import time
 from datetime import datetime, timedelta
@@ -94,29 +95,43 @@ def _fetch_single_ticker(
         last_cached = cache.get_last_date(ticker)
         
         if last_cached:
-            # We have cached data - only fetch new bars
+            # Fetch with a 5-day overlap window to detect retroactive split/dividend re-adjustments
             last_date = datetime.strptime(last_cached, '%Y-%m-%d')
-            fetch_start = last_date + timedelta(days=1)
+            overlap_start = last_date - timedelta(days=5)
             ny_tz = ZoneInfo('America/New_York')
             today = datetime.now(ny_tz)
-            
-            if fetch_start.date() > today.date():
-                # Cache is fully up to date (has today's data already)
-                cached_df = cache.get_price_data(ticker)
-                if not cached_df.empty:
-                    return cached_df
-            
-            # Fetch only new data
-            new_data = _fetch_with_retry(ticker, start=fetch_start.strftime('%Y-%m-%d'))
-            
+
+            cached_df = cache.get_price_data(ticker)
+            if (last_date + timedelta(days=1)).date() > today.date() and not cached_df.empty:
+                return cached_df
+
+            new_data = _fetch_with_retry(
+                ticker, start=overlap_start.strftime('%Y-%m-%d'), interval=interval
+            )
             if new_data is not None and not new_data.empty:
-                cache.update_price_data(ticker, new_data)
-            
-            # Return full cached data
+                # Detect corporate-action adjustment discontinuity on overlapping dates
+                split_detected = False
+                if not cached_df.empty and 'Close' in cached_df.columns and 'Close' in new_data.columns:
+                    common = cached_df.index.intersection(new_data.index)
+                    if len(common) > 0:
+                        old_c = cached_df.loc[common, 'Close'].astype(float)
+                        new_c = new_data.loc[common, 'Close'].astype(float)
+                        rel_diff = ((new_c - old_c).abs() / old_c.replace(0, np.nan)).max()
+                        if pd.notna(rel_diff) and rel_diff > 0.005:
+                            split_detected = True
+
+                if split_detected:
+                    print(f"  {ticker}: Split/dividend adjustment detected; refreshing full history ({period})")
+                    full_data = _fetch_with_retry(ticker, period=period, interval=interval)
+                    if full_data is not None and not full_data.empty:
+                        cache.update_price_data(ticker, full_data)
+                else:
+                    cache.update_price_data(ticker, new_data)
+
             return cache.get_price_data(ticker)
     
     # No cache or not cached - fetch full history
-    full_data = _fetch_with_retry(ticker, period=period)
+    full_data = _fetch_with_retry(ticker, period=period, interval=interval)
     
     if full_data is not None and not full_data.empty:
         if cache:
@@ -130,7 +145,8 @@ def _fetch_with_retry(
     ticker: str, 
     period: str = None, 
     start: str = None,
-    end: str = None
+    end: str = None,
+    interval: str = "1d"
 ) -> Optional[pd.DataFrame]:
     """
     Fetch data from yfinance with retry logic.
@@ -142,9 +158,9 @@ def _fetch_with_retry(
             stock = yf.Ticker(ticker)
             
             if start:
-                df = stock.history(start=start, end=end)
+                df = stock.history(start=start, end=end, interval=interval)
             else:
-                df = stock.history(period=period)
+                df = stock.history(period=period, interval=interval)
             
             if df.empty:
                 return None

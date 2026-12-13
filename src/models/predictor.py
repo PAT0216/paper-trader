@@ -80,9 +80,11 @@ class Predictor:
             expected_range = pred_stats.get('expected_range', [-0.10, 0.10])
             self.prediction_bounds = tuple(expected_range)
             
-            print(f"✅ Loaded XGBoost model (JSON/Booster format).")
+            print("Loaded XGBoost model (JSON/Booster format).")
             print(f"   Selected features: {len(self.selected_features)}/{len(FEATURE_COLUMNS)}")
-            print(f"   Training samples: {self.metadata.get('training_samples', 'unknown'):,}")
+            tsamp = self.metadata.get('training_samples')
+            tsamp_str = f"{int(tsamp):,}" if isinstance(tsamp, (int, float)) else "unknown"
+            print(f"   Training samples: {tsamp_str}")
             print(f"   Expected prediction range: [{expected_range[0]:.2f}, {expected_range[1]:.2f}]")
         else:
             print(f"✅ Loaded XGBoost model (JSON format, no metadata).")
@@ -292,28 +294,45 @@ class EnsemblePredictor:
         processed_df = generate_features(df, include_target=False)
         if processed_df.empty:
             return 0.0
+        # Guard against silent stale-bar inference if the latest bar had NaN/inf features
+        if len(df) > 0 and processed_df.index[-1] != df.index[-1]:
+            return 0.0
         
         predictions = {}
+        active_weights = {}
         
         for horizon, model in self.models.items():
             features = self.selected_features.get(horizon, self.all_features)
             try:
                 last_row = processed_df.iloc[[-1]][features]
-                pred = model.predict(last_row)[0]
-                # Normalize to daily return
-                daily_pred = pred / horizon
+                if last_row.isna().any().any() or np.isinf(last_row.values).any():
+                    continue
+                pred = float(model.predict(last_row)[0])
+                if np.isnan(pred) or np.isinf(pred):
+                    continue
+                # CAGR-consistent daily normalization: (1 + pred)^(1/h) - 1
+                clipped_pred = max(pred, -0.95)
+                daily_pred = (1.0 + clipped_pred) ** (1.0 / float(horizon)) - 1.0
+                daily_pred = float(np.clip(daily_pred, PREDICTION_MIN, PREDICTION_MAX))
                 predictions[horizon] = daily_pred
+                active_weights[horizon] = float(self.weights.get(horizon, 0.0))
             except Exception as e:
-                print(f"   ⚠️ {horizon}-day prediction failed: {e}")
-                predictions[horizon] = 0.0
-        
-        # Weighted blend
+                print(f"   Warning: {horizon}-day prediction failed: {e}")
+
+        if not predictions:
+            return 0.0
+
+        total_weight = sum(active_weights.values())
+        if total_weight <= 0:
+            return float(np.mean(list(predictions.values())))
+
+        # Renormalize across successful horizons so failed horizons never bias score toward 0
         blended = sum(
-            predictions.get(h, 0.0) * self.weights.get(h, 0.0)
-            for h in self.weights.keys()
+            predictions[h] * (active_weights[h] / total_weight)
+            for h in predictions.keys()
         )
         
-        return float(blended)
+        return float(np.clip(blended, PREDICTION_MIN, PREDICTION_MAX))
     
     def predict_with_regime(self, df, vix_value=None):
         """

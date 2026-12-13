@@ -13,6 +13,9 @@ on:
       - 'Dockerfile.lambda'
       - 'requirements-lambda.txt'
       - '.github/workflows/aws-ecr-push.yml'
+  workflow_run:
+    workflows: ["Weekly Model Retrain"]
+    types: [completed]
   workflow_dispatch:  # Manual trigger
 
 env:
@@ -21,6 +24,7 @@ env:
 
 jobs:
   build-and-push:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     
     steps:
@@ -57,5 +61,4 @@ jobs:
         run: |
           aws lambda update-function-code \
             --function-name paper-trader-daily \
-            --image-uri ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest \
-            2>/dev/null || echo "Lambda function not yet created - skipping update"
+            --image-uri ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest

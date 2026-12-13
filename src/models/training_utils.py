@@ -101,14 +101,15 @@ def prepare_training_data(
     all_features = []
     
     for ticker, df in data_dict.items():
-        # Step 1: Generate features ONLY (no target)
-        processed_df = generate_features(df, include_target=False)
+        # Step 1: Generate features WITHOUT dropping NaNs so shift(-horizon) stays contiguous
+        processed_df = generate_features(df, include_target=False, drop_na=False)
         
-        # Step 2: Add target AFTER feature generation
+        # Step 2: Add target on contiguous series BEFORE dropping NaNs
         processed_df = create_target(processed_df, target_type='regression', horizon=horizon)
         
-        # Drop rows where target is NaN
-        processed_df = processed_df.dropna(subset=['Target'])
+        # Drop rows with NaN/inf in features or target
+        processed_df = processed_df.replace([np.inf, -np.inf], np.nan)
+        processed_df = processed_df.dropna(subset=FEATURE_COLUMNS + ['Target'])
         
         all_features.append(processed_df)
     
@@ -118,7 +119,7 @@ def prepare_training_data(
     full_df = pd.concat(all_features)
     
     # Sort by date to ensure temporal order
-    full_df = full_df.sort_index()
+    full_df = full_df.sort_index(kind='mergesort')
     
     # Filter to recent data
     full_df = full_df[full_df.index >= min_date]
@@ -127,13 +128,14 @@ def prepare_training_data(
     X = full_df[FEATURE_COLUMNS].values
     y = full_df['Target'].values
     
-    # Clean data: replace inf with NaN, then drop NaN rows
+    # Clean data: replace inf with NaN, then drop NaN rows in lockstep with full_df
     X = np.where(np.isinf(X), np.nan, X)
     
     # Find rows with NaN in X or y
     valid_rows = ~(np.isnan(X).any(axis=1) | np.isnan(y))
     X = X[valid_rows]
     y = y[valid_rows]
+    full_df = full_df.iloc[valid_rows]
     
     return X, y, full_df
 

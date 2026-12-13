@@ -111,31 +111,31 @@ jobs:
             # Pull latest from remote (clean)
             git pull origin "$BRANCH"
             
-            # Pop stash, preferring ours for conflicts
+            # Pop stash, preserving our strategy's new trades (during git stash pop:
+            # --ours = remote HEAD pulled from origin, --theirs = our stashed local trade commit)
             git stash pop || {
-              # If stash pop fails due to conflict, resolve it
               echo "Stash conflict, resolving with strategy preference..."
               
-              # For the consolidated snapshot, accept theirs (we'll regenerate)
-              git checkout --theirs data/portfolio_snapshot.json 2>/dev/null || true
+              # For consolidated snapshot & benchmark, accept remote HEAD (--ours); we will regenerate below
+              git checkout --ours data/portfolio_snapshot.json data/spy_benchmark.json 2>/dev/null || true
               
-              # For strategy-specific files, accept ours (our changes are what we want)
-              git checkout --ours "data/ledgers/ledger_${{ inputs.strategy }}.csv" 2>/dev/null || true
-              git checkout --ours "data/snapshots/${{ inputs.strategy }}.json" 2>/dev/null || true
+              # For strategy-specific files, accept our stashed trade changes (--theirs)
+              git checkout --theirs "data/ledgers/ledger_${{ inputs.strategy }}.csv" 2>/dev/null || true
+              git checkout --theirs "data/snapshots/${{ inputs.strategy }}.json" 2>/dev/null || true
               
-              git add -A
-              git reset  # Unstage to allow re-consolidate
+              git add "data/ledgers/ledger_${{ inputs.strategy }}.csv" "data/snapshots/${{ inputs.strategy }}.json" data/portfolio_snapshot.json data/spy_benchmark.json
+              git stash drop 2>/dev/null || true
             }
             
             # Re-consolidate the snapshot to include all strategies
             echo "Re-consolidating portfolio snapshot..."
             docker run --rm -e GITHUB_ACTIONS=true -v ${{ github.workspace }}:/app paper-trader:latest \
               conda run --no-capture-output -n paper-trader \
-              python scripts/utils/compute_portfolio_snapshot.py --consolidate 2>/dev/null || true
+              python scripts/utils/compute_portfolio_snapshot.py --consolidate
             
             # Re-commit all changes
             git add -A
-            git commit -m "${{ inputs.strategy }}: Daily trade $(date +%Y-%m-%d) [resolved]" || true
+            git diff --cached --quiet || git commit -m "${{ inputs.strategy }}: Daily trade $(date +%Y-%m-%d) [resolved]"
             
             sleep 5
           done

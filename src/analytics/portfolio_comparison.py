@@ -64,17 +64,34 @@ class PortfolioComparison:
         if ledger is None or ledger.empty:
             return None
         
-        # Get trades (exclude CASH deposits)
-        trades = ledger[ledger['ticker'] != 'CASH']
+        # Get actual BUY/SELL trades (exclude CASH deposits and PORTFOLIO,VALUE rows)
+        trades = ledger[
+            (ledger['ticker'] != 'CASH')
+            & (ledger['ticker'] != 'PORTFOLIO')
+            & (ledger['action'].isin(['BUY', 'SELL']))
+        ]
         num_trades = len(trades)
         
-        # Current value
-        current_value = ledger.iloc[-1]['total_value'] if not ledger.empty else 0
+        # Build daily value series from ledger PORTFOLIO,VALUE rows if daily log CSV is absent
+        value_rows = ledger[
+            (ledger['ticker'] == 'PORTFOLIO') & (ledger['action'] == 'VALUE')
+        ].copy()
+        if not value_rows.empty:
+            value_rows['date'] = pd.to_datetime(value_rows['date'])
+            value_rows = value_rows.sort_values('date', kind='mergesort')
+            current_value = float(value_rows.iloc[-1]['total_value'])
+            if daily is None or len(daily) <= 1:
+                daily = value_rows[['date', 'total_value']].drop_duplicates(subset=['date'], keep='last').reset_index(drop=True)
+        else:
+            ordered = ledger.copy()
+            ordered['date'] = pd.to_datetime(ordered['date'])
+            ordered = ordered.sort_values('date', kind='mergesort')
+            current_value = float(ordered.iloc[-1]['total_value']) if not ordered.empty else 0.0
         
         # Starting value
         start_value = ledger[ledger['action'] == 'DEPOSIT']['amount'].sum()
         if start_value == 0:
-            start_value = 100000  # Default
+            start_value = 10000.0  # Matches settings.yaml initial_cash default
         
         # Total return
         total_return = (current_value / start_value) - 1 if start_value > 0 else 0

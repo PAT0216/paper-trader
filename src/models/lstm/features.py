@@ -15,8 +15,8 @@ LSTM_FEATURES = [
     'close_normalized',    # close / SMA(20) - price relative to trend
     'open_log_return',     # log(open / prev_close) - overnight gap
     'momentum_20',         # 20-day momentum
-    'sma_10_ratio',        # close / SMA(10)
-    'sma_20_ratio',        # close / SMA(20)
+    'sma_10_ratio',        # close / SMA(10) - 1
+    'sma_50_ratio',        # close / SMA(50) - 1 (replaces duplicate sma_20_ratio)
     'volatility_20',       # Annualized 20-day volatility
     'volume_ratio',        # volume / SMA(volume, 20)
     'rsi_14',              # RSI normalized
@@ -49,6 +49,7 @@ def generate_lstm_features(df: pd.DataFrame) -> pd.DataFrame:
     # Moving averages
     sma_10 = close.rolling(10).mean()
     sma_20 = close.rolling(20).mean()
+    sma_50 = close.rolling(50).mean()
     
     # 1. Close normalized to 20-day SMA
     result['close_normalized'] = close / sma_20 - 1
@@ -59,9 +60,9 @@ def generate_lstm_features(df: pd.DataFrame) -> pd.DataFrame:
     # 3. 20-day momentum
     result['momentum_20'] = close / close.shift(20) - 1
     
-    # 4. SMA ratios
+    # 4. SMA ratios (short & medium trend, non-duplicate)
     result['sma_10_ratio'] = close / sma_10 - 1
-    result['sma_20_ratio'] = close / sma_20 - 1
+    result['sma_50_ratio'] = close / sma_50 - 1
     
     # 5. Annualized volatility
     returns = np.log(close / close.shift(1))
@@ -101,6 +102,9 @@ def generate_lstm_features(df: pd.DataFrame) -> pd.DataFrame:
     bb_lower = bb_mid - 2 * bb_std
     result['bb_position'] = (close - bb_mid) / (bb_upper - bb_lower + 1e-10)
     
+    # Replace infinities with NaN before clipping/dropping (consistent train & inference)
+    result = result.replace([np.inf, -np.inf], np.nan)
+
     # Clip all features to [-3, 3] to handle outliers
     for col in LSTM_FEATURES:
         if col in result.columns:
@@ -113,31 +117,44 @@ def create_sequences(
     features_df: pd.DataFrame,
     target: pd.Series,
     sequence_length: int = 60,
-    step_size: int = 1
+    step_size: int = 1,
+    return_dates: bool = False
 ) -> tuple:
     """
     Create sequences for LSTM training.
+
+    Alignment: sequence `features_df.iloc[i : i + sequence_length]` ends at
+    decision bar `t = i + sequence_length - 1` and predicts `target.iloc[t]`
+    (the forward return starting at bar `t`), matching live inference which
+    feeds `iloc[-sequence_length:]` to predict the next bar's return.
     
     Args:
         features_df: DataFrame with feature columns
-        target: Series with target values
+        target: Series with target values indexed by date
         sequence_length: Length of each sequence
         step_size: Step between sequences (1=overlapping, sequence_length=non-overlapping)
+        return_dates: If True, returns (X, y, dates) with the decision timestamp per sequence
     
     Returns:
-        (X, y) numpy arrays
+        (X, y) or (X, y, dates) numpy arrays
     """
-    X, y = [], []
+    X, y, seq_dates = [], [], []
     
     # Align target with features
-    aligned_target = target.loc[features_df.index]
+    aligned_target = target.reindex(features_df.index)
     
-    for i in range(0, len(features_df) - sequence_length - 1, step_size):
-        seq = features_df.iloc[i:i+sequence_length].values
-        label = aligned_target.iloc[i + sequence_length]
+    for i in range(0, len(features_df) - sequence_length + 1, step_size):
+        end_idx = i + sequence_length - 1
+        seq = features_df.iloc[i : i + sequence_length].values
+        label = aligned_target.iloc[end_idx]
         
         if not np.isnan(label) and not np.isnan(seq).any():
             X.append(seq)
             y.append(label)
+            seq_dates.append(features_df.index[end_idx])
     
-    return np.array(X), np.array(y)
+    X_arr = np.array(X)
+    y_arr = np.array(y)
+    if return_dates:
+        return X_arr, y_arr, np.array(seq_dates)
+    return X_arr, y_arr
