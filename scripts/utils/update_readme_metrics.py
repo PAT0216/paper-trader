@@ -254,7 +254,7 @@ def build_live_metrics_markdown(repo_root: str = REPO_ROOT) -> str:
         return metrics.get(k, {}).get(field)
 
     lines = [
-        f"### Live Performance ({start_fmt} - {end_fmt} | {n_days} trading days, {years:.2f} yrs)",
+        f"**Window: {start_fmt} - {end_fmt}** (`{n_days}` trading days, `{years:.2f} yrs`)",
         "",
         f"![Live Cumulative Performance Chart]({svg_rel})",
         "",
