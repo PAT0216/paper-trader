@@ -33,9 +33,9 @@
     "BB_PctB",
     "Vol_Ratio"
   ],
-  "training_date": "2026-12-13T11:51:41.725285",
+  "training_date": "2026-12-14T08:52:44.256812",
   "training_samples": 1702780,
-  "xgboost_version": "3.1.2",
+  "xgboost_version": "2.0.3",
   "ensemble_horizons": [
     1,
     5,
@@ -44,17 +44,17 @@
   "val_metrics": {
     "1": {
       "dir_accuracy": 0.5156760096519133,
-      "spearman": 0.015556226454862317,
+      "spearman": 0.01555622645486232,
       "purge_days": 1
     },
     "5": {
       "dir_accuracy": 0.5285374736331744,
-      "spearman": 0.027828666103522855,
+      "spearman": 0.02782866610352268,
       "purge_days": 5
     },
     "20": {
       "dir_accuracy": 0.5391664732416266,
-      "spearman": 0.029707294051714784,
+      "spearman": 0.029707294051714666,
       "purge_days": 20
     }
   },
