@@ -662,3 +662,4 @@ date,ticker,action,price,shares,amount,cash_balance,total_value,strategy,momentu
 2026-12-11,PNC,BUY,197.5387,2,395.08,346.96,10755.22,lstm,0.2472
 2026-12-11,BKR,BUY,46.4132,3,139.24,207.72,10755.15,lstm,0.1928
 2026-12-11,PORTFOLIO,VALUE,1.0,0,0.0,207.72,10755.15,lstm,
+2026-12-15,PORTFOLIO,VALUE,1.0,0,0.0,207.72,10597.49,lstm,
