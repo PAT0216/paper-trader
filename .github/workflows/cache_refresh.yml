@@ -1,11 +1,13 @@
 name: Daily Cache Refresh
 
-# Runs daily at 5 PM ET (9 PM UTC) to update market data cache
-# Must complete BEFORE trading workflows run (9:30 PM UTC)
+# SCHEDULE DISABLED: Daily cache refresh is now triggered deterministically by
+# AWS EventBridge Scheduler -> Lambda (paper-trader-daily) at 21:45 UTC (Mon-Fri)
+# with payload {"action": "cache_refresh"} to avoid GitHub Actions cron delays.
+# Manual workflow_dispatch remains enabled as a backup recovery path.
 
 on:
-  schedule:
-    - cron: '30 21 * * 1-5'  # Mon-Fri 21:30 UTC (4:30 PM EST / 5:30 PM EDT - after market close year-round)
+  # schedule:
+  #   - cron: '30 21 * * 1-5'
   workflow_dispatch:
 
 permissions:

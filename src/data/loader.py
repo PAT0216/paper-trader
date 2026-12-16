@@ -141,6 +141,40 @@ def _fetch_single_ticker(
     return None
 
 
+def _drop_incomplete_intraday_bar(
+    df: pd.DataFrame,
+    interval: str = "1d",
+    now_ny: Optional[datetime] = None,
+) -> pd.DataFrame:
+    """
+    Drop today's incomplete intraday daily bar if US equity markets have not yet
+    closed (strictly before 16:05 America/New_York on Mon-Fri).
+
+    Prevents mid-day partial bars from contaminating data/market.db when a cache
+    refresh is triggered early or delayed into the next morning's session.
+    """
+    if df is None or df.empty or interval != "1d":
+        return df
+
+    ny_tz = ZoneInfo("America/New_York")
+    if now_ny is None:
+        now_et = datetime.now(ny_tz)
+    elif now_ny.tzinfo is None:
+        now_et = now_ny.replace(tzinfo=ny_tz)
+    else:
+        now_et = now_ny.astimezone(ny_tz)
+
+    # On weekdays before 16:05 ET, today's daily bar is still open/intraday
+    if now_et.weekday() < 5 and (now_et.hour, now_et.minute) < (16, 5):
+        cutoff_date = now_et.date()
+        bar_dates = pd.to_datetime(df.index).date
+        mask = bar_dates < cutoff_date
+        if not mask.all():
+            return df.loc[mask]
+
+    return df
+
+
 def _fetch_with_retry(
     ticker: str, 
     period: str = None, 
@@ -170,6 +204,11 @@ def _fetch_with_retry(
             if df.index.tz is not None:
                 df.index = df.index.tz_localize(None)
             df.sort_index(inplace=True)
+
+            # Never store incomplete intraday bars for daily OHLCV
+            df = _drop_incomplete_intraday_bar(df, interval=interval)
+            if df is None or df.empty:
+                return None
             
             return df
             

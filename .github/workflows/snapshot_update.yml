@@ -1,17 +1,18 @@
 name: Update Portfolio Snapshots
 
 # Runs AFTER all Lambda trades have completed and committed their ledgers.
-# Reads ledgers from GitHub to compute fresh portfolio values and snapshots.
+# Reads ledgers from GitHub and authoritative market.db directly from S3.
 #
-# Timeline (PT):
-#   1:00 PM  cache_refresh.yml  -> fetches market data, uploads to S3
-#   1:50 PM  Lambda ML          -> trades, commits ledger_ml.csv
-#   1:55 PM  Lambda LSTM        -> trades, commits ledger_lstm.csv
-#   2:10 PM  THIS WORKFLOW      -> computes snapshots from ledgers + market.db
+# Timeline (UTC, Mon-Fri, year-round after US market close):
+#   21:45 UTC  EventBridge -> Lambda cache_refresh -> uploads market.db to S3
+#   22:00 UTC  EventBridge -> Lambda ml            -> commits ledger_ml.csv
+#   22:05 UTC  EventBridge -> Lambda lstm          -> commits ledger_lstm.csv
+#   22:10 UTC  EventBridge -> Lambda momentum      -> commits ledger_momentum.csv + dispatches THIS WORKFLOW
+#   22:35 UTC  Fallback schedule for THIS WORKFLOW -> guarantees daily sync even if dispatch is skipped
 
 on:
   schedule:
-    - cron: '10 22 * * 1-5'  # 2:10 PM PT (10:10 PM UTC), Mon-Fri
+    - cron: '35 22 * * 1-5'  # 22:35 UTC fallback (25 min after final Lambda)
   workflow_dispatch:
 
 permissions:
@@ -26,32 +27,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Restore Market Data Cache
-        uses: actions/cache@v4
-        with:
-          path: data/market.db
-          key: market-data-v3-${{ github.run_id }}
-          restore-keys: |
-            market-data-v3-
-
-      - name: Verify Market Data (with S3 Fallback)
+      - name: Download Authoritative Market Data from S3
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: us-west-2
         run: |
-          DB_SIZE=0
-          if [ -f data/market.db ]; then
-            DB_SIZE=$(stat -c%s data/market.db 2>/dev/null || stat -f%z data/market.db)
-          fi
-          echo "Cached market.db size: $DB_SIZE bytes"
-          if [ "$DB_SIZE" -lt 100000000 ]; then
-            echo "Cache missing or too small; downloading market.db from S3 fallback..."
-            mkdir -p data
-            aws s3 cp s3://paper-trader-data-pat0216/market.db data/market.db
-            DB_SIZE=$(stat -c%s data/market.db 2>/dev/null || stat -f%z data/market.db)
-            echo "S3 market.db size: $DB_SIZE bytes"
-          fi
+          mkdir -p data
+          echo "Downloading authoritative market.db from S3..."
+          aws s3 cp s3://paper-trader-data-pat0216/market.db data/market.db
+          DB_SIZE=$(stat -c%s data/market.db 2>/dev/null || stat -f%z data/market.db)
+          echo "S3 market.db size: $DB_SIZE bytes"
           if [ "$DB_SIZE" -lt 100000000 ]; then
             echo "ERROR: market.db too small ($DB_SIZE bytes)"
             exit 1

@@ -29,13 +29,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Restore Market Data Cache
-        uses: actions/cache@v4
-        with:
-          path: data/market.db
-          key: market-data-v3-${{ github.run_id }}
-          restore-keys: |
-            market-data-v3-
+      - name: Download Authoritative Market Data from S3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-west-2
+        run: |
+          mkdir -p data
+          echo "Downloading authoritative market.db from S3 for weekly retrain..."
+          aws s3 cp s3://paper-trader-data-pat0216/market.db data/market.db
+          DB_SIZE=$(stat -c%s data/market.db 2>/dev/null || stat -f%z data/market.db)
+          echo "S3 market.db size: $DB_SIZE bytes"
+          if [ "$DB_SIZE" -lt 100000000 ]; then
+            echo "ERROR: market.db too small ($DB_SIZE bytes)"
+            exit 1
+          fi
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3

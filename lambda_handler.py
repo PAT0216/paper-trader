@@ -11,13 +11,16 @@ IMPORTANT:
 """
 
 import os
+import csv
 import json
 import boto3
 import shutil
 import base64
+import sqlite3
 import urllib.request
 import urllib.error
 from datetime import datetime
+from typing import Optional, Tuple
 from zoneinfo import ZoneInfo
 
 # Pacific timezone for consistent date handling
@@ -172,11 +175,169 @@ def _github_api_request(url: str, method: str, data: dict = None):
     
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode('utf-8'))
+            body = resp.read().decode('utf-8').strip()
+            return json.loads(body) if body else {'status': resp.status}
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None  # File doesn't exist
         raise
+
+
+def trigger_snapshot_workflow(workflow_file: str = 'snapshot_update.yml', ref: str = 'main') -> bool:
+    """
+    Dispatch snapshot_update.yml via GitHub Actions workflow_dispatch API.
+
+    Fails gracefully (logs warning, returns False) if GITHUB_PAT is missing or
+    lacks workflow dispatch permissions, since snapshot_update.yml retains a
+    scheduled fallback cron.
+    """
+    if not GITHUB_PAT:
+        print("Skipping snapshot workflow dispatch: GITHUB_PAT not configured")
+        return False
+
+    api_url = f'https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/{workflow_file}/dispatches'
+    try:
+        _github_api_request(api_url, 'POST', {'ref': ref})
+        print(f"Dispatched GitHub workflow {workflow_file} on ref={ref}")
+        return True
+    except Exception as e:
+        print(f"Warning: could not dispatch {workflow_file} (fallback cron will handle it): {e}")
+        return False
+
+
+def get_latest_market_db_date(db_path: str) -> Optional[str]:
+    """Return latest YYYY-MM-DD bar date present in SQLite price_data table."""
+    if not os.path.exists(db_path):
+        return None
+    try:
+        with sqlite3.connect(db_path) as conn:
+            row = conn.execute("SELECT MAX(date) FROM price_data").fetchone()
+            if row and row[0]:
+                return str(row[0])[:10]
+    except Exception as e:
+        print(f"Warning: could not read MAX(date) from {db_path}: {e}")
+    return None
+
+
+def get_latest_ledger_value_date(ledger_path: str) -> Optional[str]:
+    """Return latest YYYY-MM-DD date recorded on a PORTFOLIO,VALUE row in ledger CSV."""
+    if not os.path.exists(ledger_path):
+        return None
+    latest = None
+    try:
+        with open(ledger_path, 'r', newline='') as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                if (
+                    str(row.get('ticker', '')).strip().upper() == 'PORTFOLIO'
+                    and str(row.get('action', '')).strip().upper() == 'VALUE'
+                ):
+                    dt = str(row.get('date', '')).strip()[:10]
+                    if dt and (latest is None or dt > latest):
+                        latest = dt
+    except Exception as e:
+        print(f"Warning: could not inspect ledger {ledger_path}: {e}")
+    return latest
+
+
+def is_market_db_stale_for_ledger(
+    db_latest_date: Optional[str],
+    ledger_latest_date: Optional[str],
+) -> Tuple[bool, str]:
+    """
+    Determine whether market.db has a newer trading bar than what the ledger
+    has already processed. Prevents trading on stale prior-day/Friday bars or
+    re-trading on market holidays.
+    """
+    if not db_latest_date:
+        return True, "market.db contains no price_data rows"
+    if ledger_latest_date and db_latest_date <= ledger_latest_date:
+        return (
+            True,
+            f"market.db latest bar ({db_latest_date}) is already recorded in ledger ({ledger_latest_date})",
+        )
+    return (
+        False,
+        f"fresh market bar available: market.db={db_latest_date}, ledger={ledger_latest_date or 'none'}",
+    )
+
+
+def handle_cache_refresh(event, start_time):
+    """
+    Refresh market.db incrementally inside Lambda and upload to S3.
+
+    Invoked by EventBridge Scheduler at 21:45 UTC (Mon-Fri) with payload:
+        {"action": "cache_refresh"}
+    """
+    print("=== Running Lambda Cache Refresh ===")
+    cleanup_tmp()
+    setup_tmp_dirs()
+
+    # Download existing market.db (if present) and S&P 500 ticker list from S3
+    try:
+        s3.download_file(BUCKET_NAME, 'market.db', TMP_DB_PATH)
+        print(f"Downloaded market.db from S3 ({os.path.getsize(TMP_DB_PATH):,} bytes)")
+    except Exception as e:
+        print(f"Warning: could not download market.db from S3 (will bootstrap fresh): {e}")
+
+    tickers_path = f'{TMP_DATA_DIR}/sp500_tickers.txt'
+    try:
+        s3.download_file(BUCKET_NAME, 'sp500_tickers.txt', tickers_path)
+        print("Downloaded sp500_tickers.txt from S3")
+    except Exception:
+        baked_tickers = '/var/task/data/sp500_tickers.txt'
+        if os.path.exists(baked_tickers):
+            shutil.copyfile(baked_tickers, tickers_path)
+            print("Copied fallback sp500_tickers.txt from /var/task/data/")
+        else:
+            raise RuntimeError("Fatal: sp500_tickers.txt missing in both S3 and /var/task/data/")
+
+    for dirname in ['src', 'config']:
+        target = f'/var/task/{dirname}'
+        link = f'/tmp/{dirname}'
+        if os.path.exists(target) and not os.path.exists(link):
+            os.symlink(target, link)
+
+    original_cwd = os.getcwd()
+    os.chdir('/tmp')
+    try:
+        from src.data.loader import fetch_data
+        from src.data.cache import get_cache
+
+        with open(tickers_path, 'r') as f:
+            tickers = [line.strip() for line in f if line.strip()]
+
+        cache = get_cache()
+        cached_tickers = cache.get_cached_tickers()
+        period = '1mo' if len(cached_tickers) >= 100 else '5y'
+        print(f"Cache has {len(cached_tickers)} tickers; refreshing {len(tickers)} tickers (period={period})")
+
+        data = fetch_data(tickers, period=period, use_cache=True)
+        latest_bar_date = get_latest_market_db_date(TMP_DB_PATH)
+        db_size = os.path.getsize(TMP_DB_PATH) if os.path.exists(TMP_DB_PATH) else 0
+        print(f"Cache refresh complete: loaded={len(data)} tickers, latest_bar_date={latest_bar_date}, db_size={db_size:,} bytes")
+
+        min_db_bytes = 100_000_000
+        if db_size < min_db_bytes:
+            raise RuntimeError(f"Refusing S3 upload: market.db too small ({db_size:,} bytes < {min_db_bytes:,})")
+
+        s3.upload_file(TMP_DB_PATH, BUCKET_NAME, 'market.db')
+        s3.upload_file(tickers_path, BUCKET_NAME, 'sp500_tickers.txt')
+        print(f"Uploaded refreshed market.db ({db_size:,} bytes) and sp500_tickers.txt to S3")
+    finally:
+        os.chdir(original_cwd)
+
+    elapsed = (pt_now() - start_time).total_seconds()
+    return {
+        'statusCode': 200,
+        'body': json.dumps({
+            'action': 'cache_refresh',
+            'tickers_updated': len(data),
+            'latest_bar_date': latest_bar_date,
+            'db_size_bytes': db_size,
+            'elapsed_seconds': round(elapsed, 2),
+        })
+    }
 
 
 def _github_get_sha(repo_path: str) -> str:
@@ -292,9 +453,28 @@ def should_rebalance_today(strategy: str) -> bool:
 def handler(event, context):
     """Lambda entrypoint"""
     start_time = pt_now()
-    
+    event = event if isinstance(event, dict) else {}
+
+    # Route cache_refresh invocations cleanly before trading logic
+    action = str(event.get('action', '')).strip().lower()
+    if action == 'cache_refresh' or str(event.get('strategy', '')).strip().lower() == 'cache_refresh':
+        print(f"=== Paper Trader Lambda | {start_time.isoformat()} ===")
+        print(f"Action: cache_refresh | Bucket: {BUCKET_NAME}")
+        try:
+            return handle_cache_refresh(event, start_time)
+        except Exception as e:
+            print(f"ERROR during cache_refresh: {e}")
+            import traceback
+            traceback.print_exc()
+            return {
+                'statusCode': 500,
+                'body': json.dumps({'action': 'cache_refresh', 'error': str(e)})
+            }
+
     # Get strategy from event (EventBridge) or env var
     strategy = get_strategy_from_event(event)
+    force_stale = bool(event.get('force_stale', False))
+    should_trigger_snapshot = bool(event.get('trigger_snapshot', False))
     
     print(f"=== Paper Trader Lambda | {start_time.isoformat()} ===")
     print(f"Strategy: {strategy}")
@@ -317,6 +497,27 @@ def handler(event, context):
         # 1b. Download ledger and snapshot from GitHub (source of truth)
         # This ensures we preserve existing data even if S3 is stale
         download_from_github(strategy)
+
+        # 1c. Stale-data / market-holiday guard: never re-trade on a bar already processed
+        db_latest_date = get_latest_market_db_date(TMP_DB_PATH)
+        ledger_latest_date = get_latest_ledger_value_date(f'{TMP_LEDGER_DIR}/ledger_{strategy}.csv')
+        stale, freshness_msg = is_market_db_stale_for_ledger(db_latest_date, ledger_latest_date)
+        print(f"Market freshness check: {freshness_msg}")
+        if stale and not force_stale:
+            print(f"Skipping {strategy} run: {freshness_msg} (pass force_stale=true to override)")
+            elapsed = (pt_now() - start_time).total_seconds()
+            return {
+                'statusCode': 200,
+                'body': json.dumps({
+                    'message': 'Skipped: no newer market bar available',
+                    'skipped': True,
+                    'reason': freshness_msg,
+                    'strategy': strategy,
+                    'db_latest_date': db_latest_date,
+                    'ledger_latest_date': ledger_latest_date,
+                    'elapsed_seconds': round(elapsed, 2),
+                })
+            }
         
         # 2. Change to /tmp so relative paths work for data/
         # Symlink read-only dirs, copy config/ (needs to be writable)
@@ -376,6 +577,11 @@ def handler(event, context):
         committed = commit_to_github(strategy)
         if GITHUB_PAT and not committed:
             raise RuntimeError(f"Failed to commit ledger_{strategy}.csv to GitHub")
+
+        # 8. Optional downstream snapshot workflow dispatch (configured on final daily strategy)
+        snapshot_dispatched = False
+        if should_trigger_snapshot:
+            snapshot_dispatched = trigger_snapshot_workflow()
         
         elapsed = (pt_now() - start_time).total_seconds()
         return {
@@ -384,6 +590,7 @@ def handler(event, context):
                 'message': 'Trading completed successfully' if is_rebalance else 'Daily VALUE recorded',
                 'strategy': strategy,
                 'rebalance_day': is_rebalance,
+                'snapshot_dispatched': snapshot_dispatched,
                 'elapsed_seconds': elapsed
             })
         }
