@@ -1,0 +1,73 @@
+name: Daily Health & Integrity Audit
+
+# Runs every day (Mon-Sun) at 06:00 UTC (11:30 AM IST) to verify ledger
+# accounting invariants, snapshot reconciliation, and S3 market.db status.
+# Only updates data/health_status.json (ignored by CI, ECR, and Streamlit Cloud).
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  health-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check S3 Market Cache Metadata
+        id: s3_meta
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-west-2
+        run: |
+          if META=$(aws s3api head-object --bucket paper-trader-data-pat0216 --key market.db --output json 2>/dev/null); then
+            BYTES=$(echo "$META" | python3 -c "import sys, json; print(json.load(sys.stdin).get('ContentLength', ''))")
+            MOD=$(echo "$META" | python3 -c "import sys, json; print(json.load(sys.stdin).get('LastModified', ''))")
+            echo "db_bytes=$BYTES" >> "$GITHUB_OUTPUT"
+            echo "db_modified=$MOD" >> "$GITHUB_OUTPUT"
+            echo "S3 market.db: ${BYTES} bytes, LastModified=${MOD}"
+          else
+            echo "Warning: could not query S3 market.db metadata"
+          fi
+
+      - name: Run Ledger & Snapshot Integrity Audit
+        run: |
+          ARGS="--output data/health_status.json"
+          if [ -n "${{ steps.s3_meta.outputs.db_bytes }}" ]; then
+            ARGS="$ARGS --s3-db-bytes ${{ steps.s3_meta.outputs.db_bytes }}"
+          fi
+          if [ -n "${{ steps.s3_meta.outputs.db_modified }}" ]; then
+            ARGS="$ARGS --s3-db-modified ${{ steps.s3_meta.outputs.db_modified }}"
+          fi
+          python3 scripts/utils/health_audit.py $ARGS
+
+      - name: Commit Health Status Telemetry
+        run: |
+          git config user.name "PAT0216"
+          git config user.email "69978508+PAT0216@users.noreply.github.com"
+
+          git add data/health_status.json
+          git diff --cached --quiet && { echo "No changes to commit"; exit 0; }
+
+          git commit -m "Daily health audit $(date -u +%Y-%m-%d)"
+
+          for i in 1 2 3; do
+            git push origin main && { echo "Push succeeded"; exit 0; }
+            echo "Push failed (attempt $i), rebasing..."
+            git pull --rebase origin main || {
+              git rebase --abort 2>/dev/null || true
+              echo "ERROR: Rebase conflict during health audit push"
+              exit 1
+            }
+            sleep 3
+          done
+          echo "ERROR: Failed to push health status after 3 attempts"
+          exit 1
