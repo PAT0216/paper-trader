@@ -1,11 +1,11 @@
 {
-  "timestamp": "2026-12-15T15:59:50.415970Z",
-  "price_date": "2026-12-15",
+  "timestamp": "2026-12-17T02:41:25.885041Z",
+  "price_date": "2026-12-16",
   "initial_capital": 10000,
   "portfolios": {
     "momentum": {
-      "value": 11954.5,
-      "return_pct": 19.55,
+      "value": 12001.38,
+      "return_pct": 20.01,
       "cash": 5411.34,
       "holdings": {
         "STX": 2,
@@ -18,9 +18,9 @@
       "positions": 6
     },
     "ml": {
-      "value": 12025.71,
-      "return_pct": 20.26,
-      "cash": 212.95,
+      "value": 12152.11,
+      "return_pct": 21.52,
+      "cash": 207.5,
       "holdings": {
         "UAL": 1,
         "SJM": 4,
@@ -36,7 +36,6 @@
         "NCLH": 1,
         "ETN": 1,
         "VST": 3,
-        "COIN": 11,
         "MOS": 12,
         "NVDA": 3,
         "ORCL": 4,
@@ -46,17 +45,17 @@
         "NRG": 2,
         "SMCI": 37,
         "TPL": 2,
-        "HOOD": 13,
+        "HOOD": 16,
         "IP": 4,
         "FIS": 1,
         "GLW": 1,
-        "LYB": 1
+        "LYB": 18
       },
-      "positions": 29
+      "positions": 28
     },
     "lstm": {
-      "value": 10597.49,
-      "return_pct": 5.97,
+      "value": 10495.38,
+      "return_pct": 4.95,
       "cash": 207.72,
       "holdings": {
         "XEL": 4,
@@ -103,10 +102,10 @@
   "benchmark": {
     "ticker": "SPY",
     "start_price": 661.32,
-    "end_price": 693.36,
-    "return_pct": 4.85,
-    "value": 10484.59,
+    "end_price": 696.15,
+    "return_pct": 5.27,
+    "value": 10526.75,
     "start_date": "2025-10-01",
-    "end_date": "2026-12-15"
+    "end_date": "2026-12-16"
   }
 }

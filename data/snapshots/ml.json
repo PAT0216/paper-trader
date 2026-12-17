@@ -1,11 +1,11 @@
 {
-  "timestamp": "2026-12-15T15:59:47.321535Z",
-  "price_date": "2026-12-15",
+  "timestamp": "2026-12-17T02:41:22.377074Z",
+  "price_date": "2026-12-16",
   "initial_capital": 10000,
   "strategy": "ml",
-  "value": 12025.71,
-  "return_pct": 20.26,
-  "cash": 212.95,
+  "value": 12152.11,
+  "return_pct": 21.52,
+  "cash": 207.5,
   "holdings": {
     "UAL": 1,
     "SJM": 4,
@@ -21,7 +21,6 @@
     "NCLH": 1,
     "ETN": 1,
     "VST": 3,
-    "COIN": 11,
     "MOS": 12,
     "NVDA": 3,
     "ORCL": 4,
@@ -31,11 +30,11 @@
     "NRG": 2,
     "SMCI": 37,
     "TPL": 2,
-    "HOOD": 13,
+    "HOOD": 16,
     "IP": 4,
     "FIS": 1,
     "GLW": 1,
-    "LYB": 1
+    "LYB": 18
   },
-  "positions": 29
+  "positions": 28
 }
