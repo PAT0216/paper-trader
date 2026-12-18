@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-18T01:39:32.683090Z",
+  "timestamp": "2026-12-18T13:35:03.235114Z",
   "price_date": "2026-12-17",
   "initial_capital": 10000,
   "portfolios": {
@@ -104,9 +104,9 @@
   "benchmark": {
     "ticker": "SPY",
     "start_price": 661.32,
-    "end_price": NaN,
-    "return_pct": NaN,
-    "value": NaN,
+    "end_price": 719.14,
+    "return_pct": 8.74,
+    "value": 10874.39,
     "start_date": "2025-10-01",
     "end_date": "2026-12-17"
   }

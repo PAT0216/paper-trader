@@ -44,13 +44,13 @@ Paper Trader runs a classical **12-1 Month Momentum** factor portfolio, a **mult
 
 | Metric | Momentum (12-1M) | XGBoost ML | LSTM Net | Eq-Wt Blend | SPY Benchmark |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| **Annualized Return (CAGR)** | **+18.77%** | **+22.61%** | **+5.49%** | **+16.90%** | **+4.35%** |
-| **Cumulative Return** | +23.06% | +27.88% | +6.66% | +20.73% | +5.27% |
-| **Excess CAGR vs SPY** | +14.42% | +18.26% | +1.14% | +12.55% | -- |
-| **Annualized Volatility** | 26.0% | 29.2% | 13.9% | 17.7% | 15.2% |
-| **Sharpe Ratio (rf = 4.0%)** | 0.64 | 0.71 | 0.17 | 0.75 | 0.09 |
+| **Annualized Return (CAGR)** | **+18.77%** | **+22.61%** | **+5.49%** | **+16.90%** | **+7.20%** |
+| **Cumulative Return** | +23.06% | +27.88% | +6.66% | +20.73% | +8.74% |
+| **Excess CAGR vs SPY** | +11.57% | +15.41% | -1.71% | +9.70% | -- |
+| **Annualized Volatility** | 26.0% | 29.2% | 13.9% | 17.7% | 15.4% |
+| **Sharpe Ratio (rf = 4.0%)** | 0.64 | 0.71 | 0.17 | 0.75 | 0.27 |
 | **Max Drawdown** | -23.8% | -19.8% | -10.8% | -12.0% | -11.6% |
-| **Beta (vs SPY)** | 1.14 | 1.34 | 0.41 | 0.96 | 1.00 |
+| **Beta (vs SPY)** | 1.12 | 1.35 | 0.41 | 0.96 | 1.00 |
 | **Annualized Turnover** | 1.33x | 12.30x | 4.07x | -- | 0.00x |
 
 > *Chart and table are regenerated automatically every weekday by `.github/workflows/snapshot_update.yml` from Git-tracked ledgers (`$10,000` initial NAV per book, `5 bps` modeled slippage per side, `rf = 4.0%`).*
