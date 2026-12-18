@@ -207,9 +207,9 @@ def consolidate_snapshots() -> dict:
     # Add SPY benchmark
     add_spy_benchmark(combined)
     
-    # Save combined snapshot
+    # Save combined snapshot (strict JSON: never allow NaN/Infinity tokens)
     with open(OUTPUT_PATH, 'w') as f:
-        json.dump(combined, f, indent=2)
+        json.dump(combined, f, indent=2, allow_nan=False)
     
     print(f"\nSaved combined snapshot to {OUTPUT_PATH}")
     return combined
@@ -306,15 +306,22 @@ def add_spy_benchmark(snapshot: dict):
                 print(f"  Database fallback failed: {db_err}")
         
         if spy_df is not None and not spy_df.empty:
-            spy_start = spy_df['price'].iloc[0]
-            spy_end = spy_df['price'].iloc[-1]
-            spy_return = ((spy_end / spy_start) - 1) * 100
-            spy_value = INITIAL_CAPITAL * (1 + spy_return / 100)
+            spy_df = spy_df.copy()
+            spy_df['price'] = pd.to_numeric(spy_df['price'], errors='coerce')
+            spy_df = spy_df.dropna(subset=['date', 'price'])
+            spy_df = spy_df[spy_df['price'].apply(lambda x: x > 0 and x == x and x != float('inf'))]
+            spy_df = spy_df.drop_duplicates(subset=['date'], keep='last').sort_values('date')
+
+        if spy_df is not None and not spy_df.empty:
+            spy_start = float(spy_df['price'].iloc[0])
+            spy_end = float(spy_df['price'].iloc[-1])
+            spy_return = ((spy_end / spy_start) - 1.0) * 100.0
+            spy_value = INITIAL_CAPITAL * (1.0 + spy_return / 100.0)
             
             snapshot['benchmark'] = {
                 'ticker': 'SPY',
-                'start_price': round(float(spy_start), 2),
-                'end_price': round(float(spy_end), 2),
+                'start_price': round(spy_start, 2),
+                'end_price': round(spy_end, 2),
                 'return_pct': round(spy_return, 2),
                 'value': round(spy_value, 2),
                 'start_date': first_date,
@@ -322,7 +329,7 @@ def add_spy_benchmark(snapshot: dict):
             }
             print(f"  SPY: {spy_return:+.2f}% (${spy_value:,.2f})")
             
-            # Save SPY history for chart
+            # Save SPY history for chart (strict JSON: disallow NaN)
             spy_history = {
                 'ticker': 'SPY',
                 'start_date': first_date,
@@ -331,12 +338,12 @@ def add_spy_benchmark(snapshot: dict):
                 'final_value': round(spy_value, 2),
                 'total_return': round(spy_return, 2),
                 'portfolio_history': [
-                    [str(row['date'])[:10], round(INITIAL_CAPITAL * (row['price'] / spy_start), 2)]
+                    [str(row['date'])[:10], round(INITIAL_CAPITAL * (float(row['price']) / spy_start), 2)]
                     for _, row in spy_df.iterrows()
                 ]
             }
             with open('data/spy_benchmark.json', 'w') as f:
-                json.dump(spy_history, f, indent=2)
+                json.dump(spy_history, f, indent=2, allow_nan=False)
         else:
             # Fallback 3: preserve existing benchmark from spy_benchmark.json / portfolio_snapshot.json
             # so temporary yfinance rate limits never blank out the SPY benchmark card

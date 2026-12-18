@@ -139,3 +139,39 @@ def test_trigger_snapshot_workflow_handles_success_and_error_gracefully():
     ):
         # Must fail gracefully (never raise) so fallback cron handles snapshot sync
         assert lh.trigger_snapshot_workflow() is False
+
+
+def test_add_spy_benchmark_drops_nan_rows_and_writes_strict_json(tmp_path, monkeypatch):
+    """Trailing NaN rows from yfinance must be filtered so strict JSON never contains NaN."""
+    import numpy as np
+    from scripts.utils import compute_portfolio_snapshot as cps
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+
+    fake_hist = pd.DataFrame(
+        {"Close": [500.0, 510.0, np.nan]},
+        index=pd.to_datetime(["2026-12-15", "2026-12-16", "2026-12-17"]),
+    )
+    fake_hist.index.name = "Date"
+
+    fake_ticker = MagicMock()
+    fake_ticker.history.return_value = fake_hist
+    fake_yf = MagicMock()
+    fake_yf.Ticker.return_value = fake_ticker
+
+    snap = {"price_date": "2026-12-17", "portfolios": {}}
+    with patch.dict(sys.modules, {"yfinance": fake_yf}):
+        cps.add_spy_benchmark(snap)
+
+    bench = snap["benchmark"]
+    assert bench["end_date"] == "2026-12-16"
+    assert bench["end_price"] == 510.0
+    assert bench["return_pct"] == 2.0
+    assert bench["value"] == 10200.0
+
+    raw_text = (tmp_path / "data" / "spy_benchmark.json").read_text()
+    assert "NaN" not in raw_text
+    parsed = json.loads(raw_text)
+    assert len(parsed["portfolio_history"]) == 2
+
