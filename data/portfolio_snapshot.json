@@ -1,11 +1,11 @@
 {
-  "timestamp": "2026-12-18T13:35:03.235114Z",
-  "price_date": "2026-12-17",
+  "timestamp": "2026-12-19T01:30:45.871258Z",
+  "price_date": "2026-12-18",
   "initial_capital": 10000,
   "portfolios": {
     "momentum": {
-      "value": 12301.99,
-      "return_pct": 23.02,
+      "value": 12249.18,
+      "return_pct": 22.49,
       "cash": 5411.34,
       "holdings": {
         "STX": 2,
@@ -18,9 +18,9 @@
       "positions": 6
     },
     "ml": {
-      "value": 12781.42,
-      "return_pct": 27.81,
-      "cash": 200.44,
+      "value": 12932.17,
+      "return_pct": 29.32,
+      "cash": 200.93,
       "holdings": {
         "UAL": 1,
         "SJM": 4,
@@ -28,7 +28,7 @@
         "WY": 1,
         "T": 32,
         "HPQ": 6,
-        "INTC": 23,
+        "INTC": 25,
         "CRL": 1,
         "CSGP": 18,
         "APH": 4,
@@ -36,28 +36,29 @@
         "ETN": 1,
         "VST": 3,
         "MOS": 12,
-        "NVDA": 3,
-        "NOW": 3,
         "SWKS": 1,
         "ALB": 4,
         "NRG": 2,
-        "SMCI": 37,
         "TPL": 2,
         "HOOD": 16,
         "IP": 4,
         "FIS": 1,
         "GLW": 1,
         "LYB": 18,
-        "LEN": 13,
-        "COIN": 5,
+        "LEN": 19,
+        "COIN": 9,
         "APP": 1,
-        "HRL": 1
+        "HRL": 2,
+        "SNDK": 2,
+        "LRCX": 2,
+        "LULU": 1,
+        "GIS": 2
       },
-      "positions": 30
+      "positions": 31
     },
     "lstm": {
-      "value": 10663.23,
-      "return_pct": 6.63,
+      "value": 10738.5,
+      "return_pct": 7.38,
       "cash": 207.72,
       "holdings": {
         "XEL": 4,
