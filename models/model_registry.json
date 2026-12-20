@@ -2,11 +2,11 @@
   "active_champion": {
     "artifact_path": "models/vol_risk_model.joblib",
     "model_type": "ridge_har_x",
-    "updated_at_utc": "2026-12-13T11:24:48Z",
-    "last_decision": "INITIAL_PROMOTE",
-    "val_qlike": 0.457118,
-    "val_r2_log_vol": 0.5996,
-    "git_sha": "359a56c"
+    "updated_at_utc": "2026-12-20T23:10:54Z",
+    "last_decision": "REJECTED",
+    "val_qlike": 0.454224,
+    "val_r2_log_vol": 0.6061,
+    "git_sha": "unknown"
   },
   "history": [
     {
@@ -30,6 +30,28 @@
       "dm_vs_log_har_stat": 4.075,
       "dm_vs_log_har_p_value": 8.1e-05,
       "reason": "Initial seed promoted ridge_har_x (val QLIKE=0.45712 vs Log-HAR=0.56497)."
+    },
+    {
+      "timestamp_utc": "2026-12-20T23:10:54Z",
+      "git_sha": "unknown",
+      "decision": "REJECTED",
+      "active_model_type": "ridge_har_x",
+      "train_start": "2005-04-05",
+      "train_end": "2026-04-21",
+      "val_start": "2026-05-21",
+      "val_end": "2026-11-18",
+      "purge_days": 21,
+      "n_train_rows": 529349,
+      "n_val_rows": 15074,
+      "challenger_qlike": 0.460145,
+      "champion_qlike": 0.454224,
+      "baseline_log_har_qlike": 0.574568,
+      "challenger_r2_log_vol": 0.6023,
+      "champion_r2_log_vol": 0.6061,
+      "baseline_r2_log_vol": 0.5198,
+      "dm_vs_log_har_stat": 3.989,
+      "dm_vs_log_har_p_value": 0.000112,
+      "reason": "Retained existing champion: challenger did not beat champion (challenger QLIKE=0.46015 >= champion QLIKE=0.45422)."
     }
   ]
 }
