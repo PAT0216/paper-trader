@@ -1,11 +1,11 @@
 {
-  "timestamp": "2026-12-22T03:27:37.589451Z",
-  "price_date": "2026-12-21",
+  "timestamp": "2026-12-23T02:45:21.049144Z",
+  "price_date": "2026-12-22",
   "initial_capital": 10000,
   "strategy": "ml",
-  "value": 13082.48,
-  "return_pct": 30.82,
-  "cash": 202.85,
+  "value": 12940.38,
+  "return_pct": 29.4,
+  "cash": 215.35,
   "holdings": {
     "UAL": 1,
     "SJM": 4,
@@ -18,7 +18,6 @@
     "CSGP": 18,
     "APH": 4,
     "NCLH": 1,
-    "ETN": 1,
     "MOS": 12,
     "SWKS": 1,
     "ALB": 4,
@@ -28,15 +27,16 @@
     "FIS": 1,
     "GLW": 1,
     "LYB": 18,
-    "LEN": 23,
+    "LEN": 25,
     "COIN": 12,
-    "HRL": 2,
+    "HRL": 6,
     "SNDK": 4,
     "LRCX": 2,
     "LULU": 8,
     "GIS": 2,
     "FFIV": 1,
-    "TER": 1
+    "TER": 1,
+    "ORCL": 1
   },
   "positions": 30
 }
