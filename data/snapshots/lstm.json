@@ -1,11 +1,11 @@
 {
-  "timestamp": "2026-12-23T02:45:22.869506Z",
-  "price_date": "2026-12-22",
+  "timestamp": "2026-12-24T02:53:03.994673Z",
+  "price_date": "2026-12-23",
   "initial_capital": 10000,
   "strategy": "lstm",
-  "value": 10825.65,
-  "return_pct": 8.26,
-  "cash": 215.44,
+  "value": 10888.68,
+  "return_pct": 8.89,
+  "cash": 200.8,
   "holdings": {
     "XEL": 4,
     "NI": 4,
@@ -14,7 +14,6 @@
     "MET": 2,
     "VRSK": 3,
     "PFE": 38,
-    "SBAC": 1,
     "ULTA": 1,
     "OTIS": 3,
     "RTX": 2,
@@ -45,7 +44,8 @@
     "PNC": 2,
     "SNDK": 2,
     "CRM": 1,
-    "EQT": 2
+    "EQT": 2,
+    "HRL": 11
   },
   "positions": 39
 }
