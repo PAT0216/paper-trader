@@ -1,10 +1,10 @@
 {
-  "timestamp": "2026-12-24T02:53:01.868369Z",
-  "price_date": "2026-12-23",
+  "timestamp": "2026-12-25T02:43:46.380550Z",
+  "price_date": "2026-12-24",
   "initial_capital": 10000,
   "strategy": "ml",
-  "value": 13059.25,
-  "return_pct": 30.59,
+  "value": 13149.63,
+  "return_pct": 31.5,
   "cash": 215.35,
   "holdings": {
     "UAL": 1,

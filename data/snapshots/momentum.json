@@ -1,10 +1,10 @@
 {
-  "timestamp": "2026-12-24T02:53:05.243119Z",
-  "price_date": "2026-12-23",
+  "timestamp": "2026-12-25T02:43:49.042821Z",
+  "price_date": "2026-12-24",
   "initial_capital": 10000,
   "strategy": "momentum",
-  "value": 12201.79,
-  "return_pct": 22.02,
+  "value": 12210.06,
+  "return_pct": 22.1,
   "cash": 5411.34,
   "holdings": {
     "STX": 2,

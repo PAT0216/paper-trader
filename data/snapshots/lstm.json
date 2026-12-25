@@ -1,10 +1,10 @@
 {
-  "timestamp": "2026-12-24T02:53:03.994673Z",
-  "price_date": "2026-12-23",
+  "timestamp": "2026-12-25T02:43:48.040211Z",
+  "price_date": "2026-12-24",
   "initial_capital": 10000,
   "strategy": "lstm",
-  "value": 10888.68,
-  "return_pct": 8.89,
+  "value": 10994.8,
+  "return_pct": 9.95,
   "cash": 200.8,
   "holdings": {
     "XEL": 4,
