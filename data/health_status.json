@@ -1,11 +1,11 @@
 {
-  "checked_at_utc": "2026-12-25T13:27:16Z",
-  "checked_date_utc": "2026-12-25",
+  "checked_at_utc": "2026-12-26T12:45:27Z",
+  "checked_date_utc": "2026-12-26",
   "overall_status": "HEALTHY",
   "snapshot_price_date": "2026-12-24",
   "s3_cache": {
     "market_db_bytes": 555622400,
-    "market_db_last_modified": "2026-12-24T21:50:08+00:00",
+    "market_db_last_modified": "2026-12-25T21:50:11+00:00",
     "status": "HEALTHY"
   },
   "strategies": {
