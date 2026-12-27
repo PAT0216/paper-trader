@@ -3,7 +3,6 @@
     "RSI",
     "MACD",
     "MACD_hist",
-    "Dist_SMA50",
     "Return_1d",
     "Return_5d",
     "Volume_Ratio",
@@ -29,8 +28,8 @@
     "BB_PctB",
     "Vol_Ratio"
   ],
-  "training_date": "2026-12-20T23:01:47.935456",
-  "training_samples": 1713176,
+  "training_date": "2026-12-27T23:28:42.271431",
+  "training_samples": 1714828,
   "xgboost_version": "2.0.3",
   "ensemble_horizons": [
     1,
@@ -39,18 +38,18 @@
   ],
   "val_metrics": {
     "1": {
-      "dir_accuracy": 0.5155551371958395,
-      "spearman": 0.01547423558138452,
+      "dir_accuracy": 0.5165839247098956,
+      "spearman": 0.0167704527882459,
       "purge_days": 1
     },
     "5": {
-      "dir_accuracy": 0.5266667590526739,
-      "spearman": 0.027843848522711302,
+      "dir_accuracy": 0.5270120241091278,
+      "spearman": 0.030865294825037016,
       "purge_days": 5
     },
     "20": {
-      "dir_accuracy": 0.5378066446272719,
-      "spearman": 0.031029941397915133,
+      "dir_accuracy": 0.5372804763901889,
+      "spearman": 0.03136798306531789,
       "purge_days": 20
     }
   },
