@@ -677,3 +677,4 @@ date,ticker,action,price,shares,amount,cash_balance,total_value,strategy,momentu
 2026-12-23,PORTFOLIO,VALUE,1.0,0,0.0,200.8,10888.68,lstm,
 2026-12-24,PORTFOLIO,VALUE,1.0,0,0.0,200.8,10994.8,lstm,
 2026-12-28,PORTFOLIO,VALUE,1.0,0,0.0,200.8,10987.24,lstm,
+2026-12-29,PORTFOLIO,VALUE,1.0,0,0.0,200.8,10973.88,lstm,
