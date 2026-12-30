@@ -1,11 +1,11 @@
 {
-  "timestamp": "2026-12-29T04:21:51.930167Z",
-  "price_date": "2026-12-28",
+  "timestamp": "2026-12-30T02:55:42.577267Z",
+  "price_date": "2026-12-29",
   "initial_capital": 10000,
   "portfolios": {
     "momentum": {
-      "value": 12189.26,
-      "return_pct": 21.89,
+      "value": 12173.27,
+      "return_pct": 21.73,
       "cash": 5411.34,
       "holdings": {
         "STX": 2,
@@ -18,8 +18,8 @@
       "positions": 6
     },
     "ml": {
-      "value": 13213.87,
-      "return_pct": 32.14,
+      "value": 13125.33,
+      "return_pct": 31.25,
       "cash": 215.35,
       "holdings": {
         "UAL": 1,
@@ -56,8 +56,8 @@
       "positions": 30
     },
     "lstm": {
-      "value": 10987.24,
-      "return_pct": 9.87,
+      "value": 10973.88,
+      "return_pct": 9.74,
       "cash": 200.8,
       "holdings": {
         "XEL": 4,
@@ -106,10 +106,10 @@
   "benchmark": {
     "ticker": "SPY",
     "start_price": 659.17,
-    "end_price": 738.58,
-    "return_pct": 12.05,
-    "value": 11204.76,
+    "end_price": 736.27,
+    "return_pct": 11.7,
+    "value": 11169.72,
     "start_date": "2025-10-01",
-    "end_date": "2026-12-28"
+    "end_date": "2026-12-29"
   }
 }
