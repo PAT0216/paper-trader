@@ -38,20 +38,20 @@ Paper Trader runs a classical **12-1 Month Momentum** factor portfolio, a **mult
 ## Live Performance
 
 <!-- LIVE_METRICS_START -->
-**Window: Oct 01, 2025 - Dec 29, 2026** (`311` trading days, `1.23 yrs`)
+**Window: Oct 01, 2025 - Dec 30, 2026** (`312` trading days, `1.24 yrs`)
 
 ![Live Cumulative Performance Chart](docs/assets/live_performance_chart.svg)
 
 | Metric | Momentum (12-1M) | XGBoost ML | LSTM Net | Eq-Wt Blend | SPY Benchmark |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| **Annualized Return (CAGR)** | **+17.30%** | **+24.70%** | **+7.84%** | **+17.91%** | **+9.38%** |
-| **Cumulative Return** | +21.77% | +31.32% | +9.77% | +22.55% | +11.70% |
-| **Excess CAGR vs SPY** | +7.92% | +15.32% | -1.54% | +8.53% | -- |
-| **Annualized Volatility** | 25.7% | 29.0% | 13.8% | 17.5% | 15.4% |
-| **Sharpe Ratio (rf = 4.0%)** | 0.59 | 0.77 | 0.33 | 0.80 | 0.40 |
+| **Annualized Return (CAGR)** | **+16.99%** | **+22.71%** | **+6.82%** | **+16.80%** | **+8.55%** |
+| **Cumulative Return** | +21.45% | +28.84% | +8.51% | +21.20% | +10.69% |
+| **Excess CAGR vs SPY** | +8.44% | +14.16% | -1.73% | +8.25% | -- |
+| **Annualized Volatility** | 25.7% | 29.0% | 13.9% | 17.5% | 15.4% |
+| **Sharpe Ratio (rf = 4.0%)** | 0.58 | 0.71 | 0.26 | 0.75 | 0.35 |
 | **Max Drawdown** | -23.8% | -19.8% | -10.8% | -12.0% | -11.6% |
-| **Beta (vs SPY)** | 1.11 | 1.34 | 0.41 | 0.95 | 1.00 |
-| **Annualized Turnover** | 1.30x | 12.27x | 4.03x | -- | 0.00x |
+| **Beta (vs SPY)** | 1.10 | 1.35 | 0.42 | 0.96 | 1.00 |
+| **Annualized Turnover** | 1.29x | 12.23x | 4.01x | -- | 0.00x |
 
 > *Chart and table are regenerated automatically every weekday by `.github/workflows/snapshot_update.yml` from Git-tracked ledgers (`$10,000` initial NAV per book, `5 bps` modeled slippage per side, `rf = 4.0%`).*
 <!-- LIVE_METRICS_END -->
